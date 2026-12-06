@@ -8,6 +8,7 @@ description: Doc- and spec-verified Atlas Agent Engine facts that the guides omi
 - [Summary](#summary)
 - [Where is the freshest description of the platform?](#where-is-the-freshest-description-of-the-platform)
 - [Limits beyond the card](#limits-beyond-the-card)
+- [How heavy a job can one tool call run?](#how-heavy-a-job-can-one-tool-call-run)
 - [Where does the runtime run, and can I choose a region?](#where-does-the-runtime-run-and-can-i-choose-a-region)
 - [OTLP trace export exists in the API](#otlp-trace-export-exists-in-the-api)
 - [Policy Engine: seven policy types](#policy-engine-seven-policy-types)
@@ -65,6 +66,59 @@ Verified against `/reference/limitations.md` on 2026-10-04.
 - Per org: 100 org service accounts. Per project: 100 API keys, 100 credential providers,
   100 project service accounts.
 - The limitations page says **nothing** about PrivateLink, private endpoints or VPC peering.
+
+## How heavy a job can one tool call run?
+
+Platform facts verified against `/reference/limitations/` on 2026-12-06. The workload figures
+in the table are general Python estimates, not platform measurements: measure your own job.
+
+**About 0.5 vCPU and 2 GB of memory, and no setting raises it.** The page fixes each agent at
+0.5 vCPU / 2 GB, says the values "don't change with your workload", and points to MongoDB
+Support for different allocations. It does not state the tool sandbox's size separately;
+assume the same until shown otherwise. The vCPU figure itself is contested — see
+[TOKEN_AND_COST_ACCOUNTING.md](TOKEN_AND_COST_ACCOUNTING.md#who-bills-what).
+
+- **The wrong mental model: "raise `replicas` for heavier jobs."** `scaling.replicas` adds
+  sandboxes, which means more concurrent sessions. Each session holds one tool sandbox, so a
+  single tool call never gets more than one sandbox's CPU and memory. There is no autoscaling,
+  vertical or horizontal.
+- **CPU limits how fast a job runs; memory limits whether it runs at all.** Too little CPU
+  makes the call slow and can push it past a timeout. Too little memory kills it.
+- **Rough fit for one tool call.**
+
+  Assumes about **1.5 GB usable** memory (the Python runtime and libraries take the rest of
+  2 GB) and **0.5 vCPU**, so a job needing N core-seconds takes about 2N seconds. Rows are
+  example jobs sized near the edge; ✅ fits, ❌ too big, ⚠️ fits but slow. Memory limits crash
+  the call; CPU limits only slow it, and become failures when a timeout fires first (a remote
+  MCP call's `timeout_seconds`, default 30, or the caller's own HTTP timeout). Rule of thumb:
+  loading everything at once hits memory first; processing piece by piece with heavy work per
+  piece hits CPU first.
+
+  | Workload | Example job | Memory needed | Memory | CPU work (core-s) | Time at 0.5 vCPU | Limit hit first |
+  |---|---|---|---|---|---|---|
+  | CSV → pandas | 200 MB file | 0.4–1 GB | ✅ | 2–4 | 4–8 s | — |
+  | CSV → pandas | 500 MB file | 1–2.5 GB | ❌ | 5–10 | 10–20 s | Memory |
+  | Parquet → DataFrame | 300 MB file | 1.5–3 GB | ❌ | 3–6 | 6–12 s | Memory |
+  | JSON → Python objects | 250 MB file | 1.25–2.5 GB | ❌ | 5–12 | 10–25 s | Memory |
+  | `.xlsx` via openpyxl | 30 MB workbook | ~1.5 GB | ❌ | 60–120 | 2–4 min | Memory, and slow |
+  | Images decoded to pixels | 50 × 12 MP photos held at once | ~1.8 GB | ❌ | 2.5–5 | 5–10 s | Memory |
+  | PDF text extraction, page by page | 500-page PDF | 50–200 MB | ✅ | 5–50 | 10 s–2 min | — |
+  | PDF pages rendered at 300 dpi | 60 pages held at once | ~1.5 GB | ❌ | 15–30 | 30–60 s | Memory |
+  | OCR on scanned pages | 100 pages | 0.2–0.4 GB | ✅ | 100–300 | 3–10 min | ⚠️ CPU |
+  | Local embeddings, small (~100M-parameter) model | 10,000 short texts | 0.5–1 GB | ✅ | 50–200 | 2–7 min | ⚠️ CPU |
+  | Speech-to-text, small local model | 1 h of audio | <1 GB | ✅ | 1,800–5,400 | 1–3 h | ⚠️ CPU |
+  | Text generation, small quantized model (~0.5B parameters) | 500-token answer | ~0.5 GB | ✅ | 50–250 | 2–8 min (a few tokens/s) | ⚠️ CPU |
+  | Image resize or recompress, one at a time | 1,000 photos | <0.3 GB | ✅ | 60–150 | 2–5 min | ⚠️ CPU |
+  | Zip or hash, streamed | 5 GB of files | <0.1 GB | ✅ | 30–90 | 1–3 min | ⚠️ CPU |
+  | Compile or run user code, tests, simulations | varies | small | ✅ | open-ended | open-ended | ⚠️ CPU |
+  | Local ~1B-parameter model, 16-bit weights | load and run | ~2 GB weights alone | ❌ | — | — | Memory |
+  | 1080p video decoded to frames | 10 s at 30 fps held at once | ~1.9 GB | ❌ | 3–5 | 6–10 s | Memory |
+  | Headless Chromium | 1 browser + 3 heavy tabs | 1.3–2 GB | ❌ | 3–10 per page load | 6–20 s per page | Memory |
+
+- **Workarounds:** stream in chunks (rows, pages, frames) instead of loading everything; push
+  filtering and aggregation into Atlas so less data reaches the sandbox; send heavy compute to
+  an external service through the tool sandbox's allowed egress, and keep the tool as the
+  caller.
 
 ## Where does the runtime run, and can I choose a region?
 

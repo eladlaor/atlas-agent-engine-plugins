@@ -12,6 +12,10 @@ is why their headers carry a separate "Plugin version:" line.
 
 ## [Unreleased]
 
+### Added
+
+- Knowledge base: what one tool call can handle inside the fixed 0.5 vCPU / 2 GB sandbox, with memory ceilings and CPU-time estimates per workload type and the workarounds.
+
 ## [0.9.0] - 2026-11-26
 
 ### Added
