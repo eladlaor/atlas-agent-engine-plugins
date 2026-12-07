@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
 
-from atlas_metrics.constants import READ_ONLY_COMMANDS, SETUP_HINT, VERIFIED_CLI_VERSION, Command, Severity, Source
+from atlas_metrics.constants import (
+    CREDENTIAL_ENV_VARS,
+    READ_ONLY_COMMANDS,
+    SETUP_HINT,
+    VERIFIED_CLI_VERSION,
+    Command,
+    Severity,
+    Source,
+)
 from atlas_metrics.context import RunContext
 from atlas_metrics.errors import AtlasCliError, ConfigError, MetricsError, UsageError
 from atlas_metrics.logging_setup import get_logger
@@ -88,6 +97,22 @@ def _init(ctx: RunContext) -> Report:
                                                           "next": "edit defaults.cluster"})
 
 
+def _check_exported_credentials(ctx: RunContext, section: Section, report: Report) -> None:
+    """Exported MONGODB_ATLAS_* credentials outrank every CLI profile. The engine removes them
+    when a profile is named; without one, they decide the identity silently."""
+    exported = sorted(k for k in os.environ if k in CREDENTIAL_ENV_VARS)
+    if not exported:
+        section.rows.append(["exported credentials", "ok", "none"])
+    elif ctx.cli.profile:
+        section.rows.append(["exported credentials", "ok",
+                             f"{', '.join(exported)} set, ignored: profile {ctx.cli.profile!r} is named"])
+    else:
+        section.rows.append(["exported credentials", "warn",
+                             f"{', '.join(exported)} set and no profile named, so they decide the "
+                             "identity. Set defaults.atlas_profile, or unset them."])
+        report.severities.append(Severity.WARN)
+
+
 def cmd_doctor(ctx: RunContext) -> Report:
     report = Report("doctor", "atlas-metrics doctor", {})
     section = Section("checks", ["check", "result", "detail"])
@@ -118,6 +143,18 @@ def cmd_doctor(ctx: RunContext) -> Report:
         report.severities.append(Severity.CRIT)
     cfg = ctx.config.path
     section.rows.append(["config file", "ok", str(cfg) if cfg else "none (built-in profiles only)"])
+    _check_exported_credentials(ctx, section, report)
+    if ctx.data_profile:
+        try:
+            who = ctx.data_cli().text(Command.AUTH_WHOAMI)
+            section.rows.append(["data-access profile", "ok",
+                                 f"{ctx.data_profile}: {who.splitlines()[0] if who else ''}"])
+        except MetricsError as exc:
+            section.rows.append(["data-access profile", "crit", str(exc)[:300]])
+            report.severities.append(Severity.CRIT)
+    else:
+        section.rows.append(["data-access profile", "ok",
+                             "none (logs, access and Search index names are off)"])
     cluster = ctx.flag("cluster")
     if cluster:
         from atlas_metrics.topology import cluster_processes  # local: only when asked

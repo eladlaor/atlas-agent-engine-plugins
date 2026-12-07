@@ -1,0 +1,12 @@
+{
+  "totalCount": 1,
+  "results": [
+    {
+      "simulationId": "fake-sim-1",
+      "clusterName": "demo-cluster",
+      "requestDate": "2026-11-20T14:05:00Z",
+      "durationSeconds": 600,
+      "state": "COMPLETED"
+    }
+  ]
+}

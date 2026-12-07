@@ -130,11 +130,77 @@ class Command:
     ADVISOR_SCHEMA = ("api", "performanceAdvisor", "listSchemaAdvice")
     ALERTS = ("api", "alerts", "listAlerts")
     EVENTS = ("api", "events", "listGroupEvents")
+    # Sharding (sharded clusters only; Atlas answers 400 for a replica set).
+    SHARDING_INSIGHTS = ("api", "shardingInsights", "getClusterShardingInsights")
+    SHARD_METRICS = ("api", "shardingInsights", "listClusterShardMetrics")
+    SHARD_MEASUREMENTS = ("api", "shardingInsights", "listShardMetricMeasurements")
+    # Collection latency per node.
+    PROC_NAMESPACES = ("api", "collectionLevelMetrics", "getProcessNamespaces")
+    PROC_COLL_MEASUREMENTS = ("api", "collectionLevelMetrics", "listProcessMeasurements")
+    REJECTED_SHAPES = ("api", "queryShapeInsights", "listClusterQueryShapes")
+    MANAGED_SLOW_MS = ("api", "performanceAdvisor", "getManagedSlowMs")
+    # Cluster context: configuration, maintenance, pending changes, simulations.
+    CLUSTER_STATUS = ("api", "clusters", "getClusterStatus")
+    PROCESS_ARGS = ("api", "clusters", "getProcessArgs")
+    ADAPTIVE_SETTINGS = ("api", "clusters", "getClusterAdaptiveSettings")
+    MAINTENANCE_WINDOW = ("api", "maintenanceWindows", "getMaintenanceWindow")
+    OVERLOAD_SIMULATIONS = ("api", "overloadProtectionSimulation", "listClusterOverloadSimulations")
+    ALERT_CONFIGS = ("api", "alertConfigurations", "listAlertConfigs")
+    # Backup and archive health.
+    BACKUP_SNAPSHOTS = ("api", "cloudBackups", "listBackupSnapshots")
+    BACKUP_SCHEDULE = ("api", "cloudBackups", "getBackupSchedule")
+    ONLINE_ARCHIVES = ("api", "onlineArchive", "listOnlineArchives")
+    # Only through the optional data-access profile (Project Cluster Log Viewer; Search
+    # index names also need Project Data Access Read Only). See DATA_ACCESS_COMMANDS.
+    CLUSTER_LOG = ("api", "monitoringAndLogs", "downloadClusterLog")
+    ACCESS_HISTORY = ("api", "accessTracking", "getAccessHistoryCluster")
+    SEARCH_INDEXES = ("api", "atlasSearch", "listClusterSearchIndexes")
 
 
 READ_ONLY_COMMANDS = frozenset(
     value for key, value in vars(Command).items() if not key.startswith("_")
 )
+
+# Reads that need more than the read-only account's roles. They run only through the
+# data-access profile (`--data-profile` or defaults.data_access_profile), never the main one.
+DATA_ACCESS_COMMANDS = frozenset({Command.CLUSTER_LOG, Command.ACCESS_HISTORY, Command.SEARCH_INDEXES})
+DATA_ACCESS_ROLES = ("Project Cluster Log Viewer",)
+SEARCH_NAMES_ROLE = "Project Data Access Read Only"
+DATA_PROFILE_HINT = (
+    "This command needs the optional data-access profile: a second service account "
+    f"'atlas-metrics-logs' with the role {DATA_ACCESS_ROLES[0]} (add {SEARCH_NAMES_ROLE} only "
+    "if you want Search index names), saved as an atlas CLI profile, and named with "
+    "--data-profile <name> or defaults.data_access_profile in the config."
+)
+
+# Atlas's answer when sharding insights are asked of a replica set.
+UNSHARDED_ERROR_CODE = "SHARDING_INSIGHTS_NOT_AVAILABLE_UNSHARDED_CLUSTER"
+# Measurements the per-shard endpoint offers (Admin API spec, 2025-03-12).
+SHARD_MEASUREMENTS = ("SYSTEM_CPU", "SYSTEM_MEMORY", "SYSTEM_NETWORK", "DISK_IOPS", "DISK_LATENCY",
+                      "DISK_THROUGHPUT", "DISK_SPACE", "CONNECTIONS", "OPCOUNTERS", "QUEUES",
+                      "REPLICATION_LAG")
+SHARD_NODE_TYPES = ("ALL", "PRIMARIES", "SECONDARIES")
+# Its own granularities, finest first; Atlas refuses more than 1000 points per series.
+SHARD_GRANULARITY_SECONDS = (("PT1M", 60), ("PT3M", 180), ("PT15M", 900), ("PT1H", 3600),
+                             ("PT3H", 10800))
+SHARD_MAX_POINTS = 1000
+
+# A cluster is overdue for a snapshot when its newest completed one is older than this many
+# times its most frequent policy interval (warn), or the crit multiple.
+SNAPSHOT_OVERDUE_WARN = 2
+SNAPSHOT_OVERDUE_CRIT = 4
+SNAPSHOT_FREQUENCY_SECONDS = {"hourly": 3600, "daily": 86400, "weekly": 7 * 86400,
+                              "monthly": 31 * 86400, "yearly": 366 * 86400}
+
+# Severity Atlas attaches to a shard's own alerts.
+SHARD_ALERT_CRIT = ("ERROR", "CRITICAL")
+SHARD_ALERT_WARN = ("WARNING",)
+
+# Lines of a downloaded log shown per severity; MongoDB's structured log codes.
+LOG_TOP_MESSAGES = 10
+LOG_SEVERITY_NAMES = {"F": "fatal", "E": "error", "W": "warning", "I": "info", "D": "debug"}
+LOG_NAMES = ("mongodb", "mongos", "mongodb-audit-log", "mongos-audit-log")
+DEFAULT_ACCESS_LOG_LINES = 500
 
 # Commands that exist on the CLI and change state. Named so a test can prove the
 # allowlist above never grows to include one of them.
@@ -148,6 +214,18 @@ KNOWN_MUTATING_OPERATIONS = frozenset(
         "updateClusterQueryShape",
         "slowOperationThreshold",
         "acknowledgeAlert",
+        # Siblings of the operations added in 1.0.0, in the same tags.
+        "startOutageSimulation", "endOutageSimulation",
+        "createClusterOverloadSimulation", "deleteClusterOverloadSimulation",
+        "createClusterQuerySampling", "deleteClusterQuerySampling", "createShardKeyAnalysis",
+        "createAlertConfig", "updateAlertConfig", "toggleAlertConfig", "deleteAlertConfig",
+        "deferMaintenanceWindow", "resetMaintenanceWindow", "updateMaintenanceWindow",
+        "toggleMaintenanceAutoDefer",
+        "takeSnapshots", "createBackupRestoreJob", "cancelBackupRestoreJob", "updateBackupSchedule",
+        "deleteClusterBackupSchedule", "deleteClusterBackupSnapshot",
+        "createOnlineArchive", "updateOnlineArchive", "deleteOnlineArchive",
+        "updateProcessArgs", "updateClusterAdaptiveSettings",
+        "createClusterSearchIndex", "updateClusterSearchIndex", "deleteClusterSearchIndex",
     }
 )
 
@@ -246,6 +324,20 @@ API_VERSIONS = {
     ("performanceAdvisor", "listClusterSuggestedIndexes"): "2024-08-05",
     ("performanceAdvisor", "listDropIndexSuggestions"): "2024-08-05",
     ("performanceAdvisor", "listSchemaAdvice"): "2024-08-05",
+    ("performanceAdvisor", "getManagedSlowMs"): "2023-01-01",
+    "shardingInsights": "2025-03-12",
+    ("clusters", "getClusterStatus"): "2023-01-01",
+    ("clusters", "getProcessArgs"): "2024-08-05",
+    ("clusters", "getClusterAdaptiveSettings"): "2025-03-12",
+    "maintenanceWindows": "2023-01-01",
+    "overloadProtectionSimulation": "2025-03-12",
+    "alertConfigurations": "2023-01-01",
+    ("cloudBackups", "listBackupSnapshots"): "2023-01-01",
+    ("cloudBackups", "getBackupSchedule"): "2024-08-05",
+    "onlineArchive": "2023-01-01",
+    "accessTracking": "2023-01-01",
+    ("monitoringAndLogs", "downloadClusterLog"): "2023-02-01",
+    "atlasSearch": "2024-05-30",
 }
 API_VERSION_FLAG = "--version"
 

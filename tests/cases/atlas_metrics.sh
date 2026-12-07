@@ -15,12 +15,15 @@ AM_PRIMARY="atlas-abc123-shard-00-00.abcde.example.net:27017"
 
 am_setup() {
   mkdir -p "${SANDBOX}/fx" "${SANDBOX}/home"
-  cp "${REPO_ROOT}/${AM_FIXTURES}/responses/"*.json "${SANDBOX}/fx/"
+  cp "${REPO_ROOT}/${AM_FIXTURES}/responses/"*.json "${REPO_ROOT}/${AM_FIXTURES}/responses/"*.log "${SANDBOX}/fx/"
   export ATLAS_METRICS_ATLAS_BIN="${REPO_ROOT}/${AM_FIXTURES}/fake-atlas"
   export FAKE_ATLAS_FIXTURES="${SANDBOX}/fx"
   export FAKE_ATLAS_LOG="${SANDBOX}/atlas.log"
   export HOME="${SANDBOX}/home"
   unset ATLAS_METRICS_CONFIG FAKE_ATLAS_MISSING FAKE_ATLAS_VERSION
+  # The developer's own exported Atlas credentials must not change what a test sees.
+  unset MONGODB_ATLAS_CLIENT_ID MONGODB_ATLAS_CLIENT_SECRET MONGODB_ATLAS_PUBLIC_API_KEY \
+    MONGODB_ATLAS_PRIVATE_API_KEY MONGODB_ATLAS_ACCESS_TOKEN MONGODB_ATLAS_REFRESH_TOKEN
   # The fixture windows are fixed dates on 2026-11-20. Pin "now" just after them so the
   # engine's retention rules see them as recent, whatever the real date is.
   export ATLAS_METRICS_NOW="2026-11-20T15:00:00Z"
@@ -73,10 +76,14 @@ test_every_command_run_by_every_subcommand_is_allowlisted() {
   am_setup
   local c
   for c in "hosts --cluster demo-cluster" "snapshot" "history --compare 1d" "storage" \
-           "collections" "query-shapes" "search" "search --namespace app.orders" "advisor" \
-           "incident" "doctor --cluster demo-cluster"; do
+           "collections" "collections --host shard-00-00" "query-shapes" "search" \
+           "search --namespace app.orders --data-profile logs" "advisor" "incident" \
+           "shards --measurement SYSTEM_CPU" "config --cluster demo-cluster" \
+           "backup --cluster demo-cluster" "logs --host shard-00-00 --data-profile logs --output-dir ${SANDBOX}" \
+           "access --data-profile logs" "search --list-indexes --data-profile logs" \
+           "doctor --cluster demo-cluster --data-profile logs"; do
     case "$c" in
-      hosts*|doctor*) am ${c} ;;
+      hosts*|doctor*|config*|backup*) am ${c} ;;
       *) am ${c%% *} "${AM_WINDOW[@]}" $( [ "${c#* }" != "$c" ] && echo "${c#* }") ;;
     esac
     case "$AM_RC" in 0|1) : ;; *) fail "$c exited $AM_RC: $AM_ERR"; return 1 ;; esac
@@ -996,4 +1003,212 @@ test_counts_and_repeats_are_checked() {
   am snapshot "${AM_WINDOW[@]}" --nodes primary --profile cpu --add CONNECTIONS --add CONNECTIONS --format json
   assert_eq 1 "$(am_json 'sum(1 for r in d["sections"][0]["rows"] if r["name"] == "CONNECTIONS")')" \
     "a repeated --add adds it once"
+}
+
+# ------------------------------------------------------- 1.0.0: wider Admin API coverage
+
+test_shards_reports_state_load_and_series_per_shard() {
+  am_setup
+  am shards "${AM_WINDOW[@]}" --measurement SYSTEM_CPU --format json
+  assert_eq 0 "$AM_RC" "shards on a healthy sharded cluster: $AM_ERR" || return 1
+  assert_eq "PT1M" "$(am_json 'd["context"]["shard granularity"]')" "finest granularity under 1000 points" || return 1
+  assert_contains "$AM_OUT" "holds 4.0" "data skew between shards" || return 1
+  assert_eq 1 "$(am_json '[r for r in d["sections"][2]["rows"] if r["scope"] == "atlas-abc123-shard-0"][0]["gaps"]')" \
+    "a null point is a gap, never zero load"
+}
+
+# Seen live: the CLI prints Atlas's JSON error (with its code) on stdout and only a generic
+# line on stderr, so an engine that read stderr alone never saw why a call failed.
+test_shards_on_a_replica_set_is_a_usage_error() {
+  am_setup
+  printf '%s\n' 'Error: server returned an error response code' \
+    > "${SANDBOX}/fx/api_shardingInsights_getClusterShardingInsights.error"
+  printf '%s' '{"detail":"Sharding Insights is only available for sharded clusters.","error":400,"errorCode":"SHARDING_INSIGHTS_NOT_AVAILABLE_UNSHARDED_CLUSTER"}' \
+    > "${SANDBOX}/fx/api_shardingInsights_getClusterShardingInsights.errorbody"
+  am shards "${AM_WINDOW[@]}"
+  assert_eq 2 "$AM_RC" "a replica set has no shards" || return 1
+  assert_contains "$AM_ERR" "not a sharded cluster" "plain message"
+}
+
+test_shards_raise_the_verdict_on_unavailable_config_servers_and_alerts() {
+  am_setup
+  am_edit_json "${SANDBOX}/fx/api_shardingInsights_getClusterShardingInsights.json" \
+    'd["configServerStatus"] = "UNAVAILABLE"'
+  am shards "${AM_WINDOW[@]}" --format json
+  assert_eq 1 "$AM_RC" "unavailable config servers are a finding" || return 1
+  assert_eq crit "$(am_json 'd["verdict"]')" "crit" || return 1
+  am_setup
+  am_edit_json "${SANDBOX}/fx/api_shardingInsights_listClusterShardMetrics.json" \
+    'd["results"][1]["alerts"] = [{"severity": "WARNING", "message": "range deleter backlog"}]'
+  am shards "${AM_WINDOW[@]}" --format json
+  assert_eq warn "$(am_json 'd["verdict"]')" "a shard's own warning raises the verdict"
+}
+
+test_shards_refuse_what_atlas_would_refuse() {
+  am_setup
+  am shards --cluster demo-cluster --start 2026-01-01T00:00:00Z --end 2026-11-20T14:00:00Z --measurement SYSTEM_CPU
+  assert_eq 2 "$AM_RC" "a window past 1000 points even at PT3H" || return 1
+  am shards "${AM_WINDOW[@]}" --granularity PT1M
+  assert_eq 2 "$AM_RC" "per-shard series pick their own granularity"
+}
+
+test_config_lists_set_values_and_enabled_metric_thresholds() {
+  am_setup
+  am config --cluster demo-cluster --format json
+  assert_eq 0 "$AM_RC" "config: $AM_ERR" || return 1
+  assert_contains "$AM_OUT" "minimumEnabledTlsProtocol" "set values are shown" || return 1
+  if printf '%s' "$AM_OUT" | grep -q '"oplogSizeMB"' && \
+     ! printf '%s' "$AM_OUT" | grep -q '"oplogSizeMB": null'; then
+    fail "unset (null) settings must not be listed as rows"; return 1
+  fi
+  assert_contains "$AM_OUT" "NORMALIZED_SYSTEM_CPU_USER" "an enabled threshold" || return 1
+  assert_eq 0 "$(am_json 'sum(1 for s in d["sections"] for r in s["rows"] if "CONNECTIONS_PERCENT" in json.dumps(r))')" \
+    "a disabled alert is not a threshold" || return 1
+  assert_contains "$AM_OUT" "no preferred window set" "maintenance window as Atlas returns it" || return 1
+  assert_eq on "$(am_json '[r["value"] for s in d["sections"] for r in s["rows"] if r.get("item") == "managed slow ms"][0]')" \
+    "managed slow ms"
+}
+
+test_incident_shows_cluster_context_and_only_overlapping_simulations() {
+  am_setup
+  am incident "${AM_WINDOW[@]}" --nodes primary --format json
+  assert_contains "$AM_OUT" "overload simulation" "a simulation inside the padded window" || return 1
+  assert_contains "$AM_OUT" "synthetic" "says the load was synthetic" || return 1
+  am_edit_json "${SANDBOX}/fx/api_overloadProtectionSimulation_listClusterOverloadSimulations.json" \
+    'd["results"][0]["requestDate"] = "2026-11-19T10:00:00Z"'
+  am incident "${AM_WINDOW[@]}" --nodes primary --format json
+  if printf '%s' "$AM_OUT" | grep -q synthetic; then fail "a simulation a day earlier is not context"; return 1; fi
+}
+
+test_backup_judges_the_newest_snapshot_against_the_policy() {
+  am_setup
+  am backup --cluster demo-cluster
+  assert_eq 0 "$AM_RC" "a snapshot 1h38m old against a 6-hour policy: $AM_OUT" || return 1
+  am_edit_json "${SANDBOX}/fx/api_cloudBackups_listBackupSnapshots.json" \
+    'd["results"][0]["createdAt"] = "2026-11-19T20:00:00Z"; d["results"][1]["createdAt"] = "2026-11-19T14:00:00Z"'
+  am backup --cluster demo-cluster --format json
+  assert_eq warn "$(am_json 'd["verdict"]')" "19 hours is past 2× six hours" || return 1
+  am_edit_json "${SANDBOX}/fx/api_cloudBackups_listBackupSnapshots.json" \
+    'd["results"][0]["createdAt"] = "2026-11-19T10:00:00Z"'
+  am backup --cluster demo-cluster --format json
+  assert_eq crit "$(am_json 'd["verdict"]')" "29 hours is past 4× six hours" || return 1
+  am_edit_json "${SANDBOX}/fx/api_cloudBackups_listBackupSnapshots.json" \
+    'for s in d["results"]: s["status"] = "failed"'
+  am backup --cluster demo-cluster --format json
+  assert_eq crit "$(am_json 'd["verdict"]')" "a policy with no completed snapshot"
+}
+
+# A weekly policy's frequencyInterval is a day of the week, not a multiplier.
+test_backup_reads_a_weekly_interval_as_a_day_not_a_multiplier() {
+  am_setup
+  am_edit_json "${SANDBOX}/fx/api_cloudBackups_getBackupSchedule.json" \
+    'd["policies"][0]["policyItems"] = [{"frequencyInterval": 3, "frequencyType": "weekly", "retentionUnit": "weeks", "retentionValue": 4}]'
+  am_edit_json "${SANDBOX}/fx/api_cloudBackups_listBackupSnapshots.json" \
+    'd["results"] = [dict(d["results"][0], createdAt="2026-11-05T15:00:00Z")]'
+  am backup --cluster demo-cluster --format json
+  assert_eq warn "$(am_json 'd["verdict"]')" "15 days is past 2× a week (not 2× three weeks)"
+}
+
+test_query_shapes_lists_rejected_shapes_as_a_finding() {
+  am_setup
+  am query-shapes "${AM_WINDOW[@]}"
+  assert_eq 0 "$AM_RC" "no rejected shapes" || return 1
+  am_edit_json "${SANDBOX}/fx/api_queryShapeInsights_listClusterQueryShapes.json" \
+    'd["results"] = [{"namespace": "app.orders", "command": "FIND", "queryShapeHash": "AB" * 32, "queryShape": "{}", "status": "REJECTED"}]; d["totalCount"] = 1'
+  am query-shapes "${AM_WINDOW[@]}"
+  assert_eq 1 "$AM_RC" "a rejected shape fails every matching query" || return 1
+  assert_contains "$AM_OUT" "Rejected query shapes" "section"
+}
+
+test_advisor_says_whether_managed_slow_ms_is_on() {
+  am_setup
+  am advisor "${AM_WINDOW[@]}" --part slow-queries
+  assert_contains "$AM_OUT" "Managed slow ms is on" "on" || return 1
+  printf 'false\n' > "${SANDBOX}/fx/api_performanceAdvisor_getManagedSlowMs.json"
+  am advisor "${AM_WINDOW[@]}" --part slow-queries
+  assert_contains "$AM_OUT" "Managed slow ms is off" "off" || return 1
+  printf '"yes"\n' > "${SANDBOX}/fx/api_performanceAdvisor_getManagedSlowMs.json"
+  am advisor "${AM_WINDOW[@]}" --part slow-queries
+  assert_eq 3 "$AM_RC" "an answer that isn't true or false is a changed format"
+}
+
+test_collections_can_measure_on_one_node() {
+  am_setup
+  am collections "${AM_WINDOW[@]}" --host shard-00-00 --format json
+  assert_eq 0 "$AM_RC" "collections --host: $AM_ERR" || return 1
+  grep -q '"getProcessNamespaces", "--processId", "atlas-abc123-shard-00-00' "${FAKE_ATLAS_LOG}" \
+    || { fail "per-node ranking must name the process"; return 1; }
+  am collections "${AM_WINDOW[@]}" --host shard-00-00 --view secondary
+  assert_eq 2 "$AM_RC" "--view and --host contradict each other"
+}
+
+test_data_access_commands_never_run_as_the_read_only_account() {
+  am_setup
+  am logs "${AM_WINDOW[@]}" --host shard-00-00
+  assert_eq 2 "$AM_RC" "logs without a data-access profile" || return 1
+  assert_contains "$AM_ERR" "data-access profile" "logs names the setup" || return 1
+  am access "${AM_WINDOW[@]}"
+  assert_eq 2 "$AM_RC" "access without a data-access profile" || return 1
+  am search "${AM_WINDOW[@]}" --list-indexes
+  assert_eq 2 "$AM_RC" "search --list-indexes without a data-access profile" || return 1
+  am access "${AM_WINDOW[@]}" --atlas-profile metrics --data-profile metrics
+  assert_eq 2 "$AM_RC" "the data-access profile must be a separate account" || return 1
+  local out
+  out="$(cd "${REPO_ROOT}/plugins/aae/scripts" && python3 -c '
+from atlas_metrics.atlas_cli import AtlasCli
+from atlas_metrics.constants import Command
+from atlas_metrics.errors import MetricsError
+for data, cmd in ((False, Command.ACCESS_HISTORY), (True, Command.ALERTS)):
+    try:
+        AtlasCli(profile="p", data_access=data).api(cmd, {"clusterName": "x"})
+        print("RAN", cmd)
+    except MetricsError:
+        print("REFUSED")
+' 2>&1)"
+  assert_eq "REFUSED
+REFUSED" "$out" "each account runs only its own commands" || return 1
+  if grep -q 'accessTracking\|listAlerts' "${FAKE_ATLAS_LOG}"; then
+    fail "a refused command still reached the binary"; return 1
+  fi
+}
+
+test_logs_downloads_one_nodes_log_and_summarizes_it() {
+  am_setup
+  am logs "${AM_WINDOW[@]}" --host shard-00-00 --data-profile logs --output-dir "${SANDBOX}" --format json
+  assert_eq 1 "$AM_RC" "an error line is a finding: $AM_ERR" || return 1
+  [ -s "$(am_json 'd["context"]["file"]')" ] || { fail "the .log.gz is kept"; return 1; }
+  assert_eq 2 "$(am_json '[r for r in d["sections"][0]["rows"] if r["severity"] == "warning"][0]["lines"]')" \
+    "warnings counted" || return 1
+  assert_contains "$AM_OUT" "1 not structured JSON" "unparsed lines are counted, not dropped" || return 1
+  grep -q '"downloadClusterLog".*"--profile", "logs"' "${FAKE_ATLAS_LOG}" \
+    || { fail "the log must be fetched with the data-access profile"; return 1; }
+  am logs "${AM_WINDOW[@]}" --host shard-00 --data-profile logs --output-dir "${SANDBOX}"
+  assert_eq 2 "$AM_RC" "a --host matching several nodes"
+}
+
+test_access_groups_failed_logins_by_user_and_address() {
+  am_setup
+  am access "${AM_WINDOW[@]}" --data-profile logs --format json
+  assert_eq 1 "$AM_RC" "failed logins are a finding" || return 1
+  assert_eq 2 "$(am_json 'd["sections"][0]["rows"][0]["count"]')" "two failures from one address"
+}
+
+test_search_names_index_ids_through_the_data_profile() {
+  am_setup
+  am search "${AM_WINDOW[@]}" --list-indexes --data-profile logs
+  assert_contains "$AM_OUT" "orders_vectors" "the listing" || return 1
+  am search "${AM_WINDOW[@]}" --namespace app.orders --data-profile logs
+  assert_contains "$AM_OUT" "index orders_search" "an ID shown as its name" || return 1
+  am search "${AM_WINDOW[@]}" --namespace app.orders
+  assert_contains "$AM_OUT" "index fake-index-id-1" "without the profile, the ID as before"
+}
+
+test_doctor_flags_exported_credentials_and_checks_the_data_profile() {
+  am_setup
+  MONGODB_ATLAS_CLIENT_ID=x MONGODB_ATLAS_CLIENT_SECRET=y am doctor
+  assert_eq 1 "$AM_RC" "exported credentials and no profile decide the identity silently" || return 1
+  assert_contains "$AM_OUT" "exported credentials" "row" || return 1
+  MONGODB_ATLAS_CLIENT_ID=x MONGODB_ATLAS_CLIENT_SECRET=y am doctor --atlas-profile metrics --data-profile logs
+  assert_eq 0 "$AM_RC" "a named profile wins over them: $AM_OUT" || return 1
+  assert_contains "$AM_OUT" "fake-service-account-logs" "the data-access identity is checked"
 }

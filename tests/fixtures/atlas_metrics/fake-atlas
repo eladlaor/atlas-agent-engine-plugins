@@ -12,6 +12,7 @@
   the real CLI, which prints the parent's help (exit 0) for an unknown leaf.
 """
 
+import gzip
 import json
 import os
 import sys
@@ -24,14 +25,26 @@ KNOWN = {
     ("auth", "whoami"),
 }
 API_KNOWN = {
-    "collectionLevelMetrics": {"getClusterNamespaces", "listCollStatMeasurements", "listPinnedNamespaces"},
-    "queryShapeInsights": {"listQueryShapeSummaries", "getQueryShapeDetails"},
+    "collectionLevelMetrics": {"getClusterNamespaces", "listCollStatMeasurements", "listPinnedNamespaces",
+                               "getProcessNamespaces", "listProcessMeasurements"},
+    "queryShapeInsights": {"listQueryShapeSummaries", "getQueryShapeDetails", "listClusterQueryShapes"},
     "monitoringAndLogs": {"listHostFtsMetrics", "listMeasurements", "listIndexMeasurements",
-                          "getIndexMeasurements"},
+                          "getIndexMeasurements", "downloadClusterLog"},
     "performanceAdvisor": {"listPerformanceAdvisorNamespaces", "listSlowQueryLogs",
-                           "listClusterSuggestedIndexes", "listDropIndexSuggestions", "listSchemaAdvice"},
+                           "listClusterSuggestedIndexes", "listDropIndexSuggestions", "listSchemaAdvice",
+                           "getManagedSlowMs"},
     "alerts": {"listAlerts"},
     "events": {"listGroupEvents"},
+    "shardingInsights": {"getClusterShardingInsights", "listClusterShardMetrics",
+                         "listShardMetricMeasurements"},
+    "clusters": {"getClusterStatus", "getProcessArgs", "getClusterAdaptiveSettings"},
+    "maintenanceWindows": {"getMaintenanceWindow"},
+    "overloadProtectionSimulation": {"listClusterOverloadSimulations"},
+    "alertConfigurations": {"listAlertConfigs"},
+    "cloudBackups": {"listBackupSnapshots", "getBackupSchedule"},
+    "onlineArchive": {"listOnlineArchives"},
+    "accessTracking": {"getAccessHistoryCluster"},
+    "atlasSearch": {"listClusterSearchIndexes"},
 }
 
 
@@ -82,10 +95,22 @@ def main():
     base = "_".join(key)
     error = fixtures / f"{base}.error"
     if error.exists():
+        body = fixtures / f"{base}.errorbody"  # CLI 1.60.1 prints Atlas's JSON error on stdout
+        if body.exists():
+            sys.stdout.write(body.read_text())
         sys.stderr.write(error.read_text())
         return 1
     if key == ("auth", "whoami"):
-        print("Logged in as fake-service-account service account")
+        profile = argv[argv.index("--profile") + 1] if "--profile" in argv else "default"
+        print(f"Logged in as fake-service-account-{profile} service account")
+        return 0
+    if "--outputFile" in argv:  # a file answer (downloadClusterLog): gzip the .log fixture
+        source = fixtures / f"{base}.log"
+        if not source.exists():
+            sys.stderr.write(f"Error: fake-atlas has no file fixture {source.name}\n")
+            return 1
+        with gzip.open(argv[argv.index("--outputFile") + 1], "wt", encoding="utf-8") as fh:
+            fh.write(source.read_text())
         return 0
     reject = os.environ.get("FAKE_ATLAS_REJECT", "")  # "<host substring>:<NAME>,..."
     if reject and "--type" in argv:

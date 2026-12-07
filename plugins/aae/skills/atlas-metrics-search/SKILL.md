@@ -24,7 +24,12 @@ $AM search --cluster <name> --nodes all --last 24h
 $AM search --cluster <name> --namespace app.products              # every index on the collection
 $AM search --cluster <name> --namespace app.products --namespace app.articles
 $AM search --cluster <name> --namespace app.products --index default --last 7d
+$AM search --cluster <name> --list-indexes                       # names and status (data-access profile)
 ```
+
+- With a data-access profile that has **Project Data Access Read Only** (see
+  `atlas-metrics-logs`), `--list-indexes` lists every index with its status, and index IDs in
+  the per-collection output are shown as names. Without it, nothing changes.
 
 - Nodes default to the primary here, only to keep the output short. Each node runs
   its own Search process, and queries can land on any node that matches the

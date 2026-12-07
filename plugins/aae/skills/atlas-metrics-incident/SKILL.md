@@ -19,6 +19,9 @@ $AM incident --cluster <name> --start 2026-11-20T02:10:00Z --pad-minutes 60 --pr
 $AM incident --cluster <name> --start 2026-11-20T14:00:00Z --end 2026-11-20T14:30:00Z --format markdown
 ```
 
+- A **cluster context** section adds what else was going on: a configuration change still
+  being applied, the maintenance window, adaptive load shedding, and any overload
+  protection simulation that overlapped the window (its load is synthetic).
 - **`--start` is required.** An incident has a beginning. `--end` defaults to now.
   Convert the user's local time to UTC and state the conversion.
 - **Padding** (15 minutes on each side by default) shows what was happening *before*

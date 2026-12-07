@@ -25,6 +25,7 @@ from atlas_metrics.commands_cluster import (
 from atlas_metrics.context import (
     SERIES_COLUMNS,
     RunContext,
+    all_pages,
     collect_atlas_notes,
     require_list,
     window_context,
@@ -73,6 +74,10 @@ def cmd_collections(ctx: RunContext) -> Report:
     if ctx.args.granularity:
         raise UsageError("collections takes no --granularity: Atlas picks it for this endpoint")
     report.context.pop("granularity")  # Atlas picks it for this endpoint
+    if ctx.args.host:
+        if ctx.args.view:
+            raise UsageError("--view picks a cluster-wide view; with --host the node is the view")
+        return _collections_per_node(ctx, profile, span, top, report)
 
     ranked_payload = ctx.cli.api(Command.COLL_NAMESPACES,
                                  {"clusterName": cluster, "clusterView": str(view), **span})
@@ -100,6 +105,36 @@ def cmd_collections(ctx: RunContext) -> Report:
             "collectionName": coll, "metrics": list(profile.measurements), **span})
         collect_atlas_notes(report, payload)
         rows += [(ns, s) for s in summarize_payload(payload, profile, f"collStats {ns}")]
+    add_series_section(report, profile.description, rows, NAMESPACE_COLUMNS)
+    return report
+
+
+def _collections_per_node(ctx: RunContext, profile, span: Dict[str, str], top: int,
+                          report: Report) -> Report:
+    """The same latency, measured on the nodes whose hostname contains --host."""
+    _, nodes = nodes_for(ctx, default_nodes="all")
+    rows: List[Tuple[str, SeriesSummary]] = []
+    for proc in nodes:
+        ranked_payload = ctx.cli.api(Command.PROC_NAMESPACES, {"processId": proc.process_id, **span})
+        collect_atlas_notes(report, ranked_payload)
+        ranked = list(require_list(ranked_payload, "rankedNamespaces", "collection ranking"))
+        ranking = Section(f"Busiest namespaces on {proc.label()}", ["rank", "namespace"])
+        for i, ns in enumerate(ranked[:top], 1):
+            ranking.rows.append([i, ns])
+        ranking.notes.append(PIN_HINT)
+        report.sections.append(ranking)
+        for ns in list(ctx.args.namespace or []) or ranked[:top]:
+            db, coll = _split_namespace(ns)
+            payload = ctx.cli.api(Command.PROC_COLL_MEASUREMENTS, {
+                "processId": proc.process_id, "databaseName": db, "collectionName": coll,
+                "metrics": list(profile.measurements), **span})
+            collect_atlas_notes(report, payload)
+            rows += [(f"{proc.alias} {ns}", s)
+                     for s in summarize_payload(payload, profile, f"collStats {ns} on {proc.alias}")]
+    if not rows:
+        raise NoDataError(f"no collection-level activity recorded on {ctx.args.host!r} in "
+                          f"this window, and no --namespace given. {PIN_HINT}")
+    report.context["host"] = ctx.args.host
     add_series_section(report, profile.description, rows, NAMESPACE_COLUMNS)
     return report
 
@@ -165,7 +200,26 @@ def cmd_query_shapes(ctx: RunContext) -> Report:
     section.notes.append("Show one shape in full with --shape <hash>; the shortened hash "
                          "shown here works for the same window.")
     report.sections.append(section)
+    _rejected_shapes(ctx, cluster, report)
     return report
+
+
+def _rejected_shapes(ctx: RunContext, cluster: str, report: Report) -> None:
+    """Shapes the cluster refuses to run. A rejected shape fails every matching query, which
+    looks like an application error, not a slow query."""
+    section = Section("Rejected query shapes (the cluster refuses these queries)",
+                      ["namespace", "command", "shape hash", "shape"])
+    for item in all_pages(ctx.cli, Command.REJECTED_SHAPES,
+                          {"clusterName": cluster, "status": "REJECTED"}, "rejected shapes", section):
+        section.rows.append([item.get("namespace"), item.get("command"),
+                             (item.get("queryShapeHash") or "")[:16],
+                             (item.get("queryShape") or "")[:120]])
+        section.data.append(item)
+    if section.rows:
+        report.severities.append(Severity.WARN)
+    else:
+        section.notes.append("none")
+    report.sections.append(section)
 
 
 def _full_shape_hash(ctx: RunContext, cluster: str, span: Dict[str, Any]) -> str:
@@ -210,6 +264,8 @@ def _shape_details(ctx: RunContext, cluster: str, span: Dict[str, Any], report: 
 # ----------------------------------------------------------------------- search
 
 def cmd_search(ctx: RunContext) -> Report:
+    if ctx.args.list_indexes:
+        return _list_indexes(ctx)
     mode = "index" if (ctx.args.namespace or ctx.args.index) else "hardware"
     profile = resolve_profile(ctx, Source.SEARCH_INDEX if mode == "index" else Source.SEARCH_HARDWARE,
                               "search-index" if mode == "index" else "search-hardware")
@@ -242,7 +298,7 @@ def cmd_search(ctx: RunContext) -> Report:
             else:
                 payload = ctx.cli.api(Command.FTS_INDEXES, params)
             collect_atlas_notes(report, payload)
-            label = ctx.args.index or _single_index_label(payload, namespace)
+            label = ctx.args.index or _single_index_label(ctx, cluster, payload, namespace)
             rows += [(f"{proc.alias} {namespace} {label}", s)
                      for _, s in _index_series(payload, profile)]
     if not rows:
@@ -271,23 +327,59 @@ def _index_series(payload: Any, profile) -> List[Tuple[Dict[str, Any], SeriesSum
     return out
 
 
-def _single_index_label(payload: Any, namespace: str) -> str:
+def _index_names(ctx: RunContext, cluster: str) -> Dict[str, str]:
+    """Search index ID → name, through the data-access profile; {} when none is configured."""
+    if not ctx.data_profile:
+        return {}
+    payload = ctx.data_cli().api(Command.SEARCH_INDEXES, {"clusterName": cluster})
+    if not isinstance(payload, list):
+        raise AtlasCliError(f"search indexes: expected a list, got {str(payload)[:200]}")
+    return {str(i.get("indexID")): str(i.get("name")) for i in payload if isinstance(i, dict)}
+
+
+def _single_index_label(ctx: RunContext, cluster: str, payload: Any, namespace: str) -> str:
     """The per-collection response lists the collection's index IDs, but its series carry
     only a name and a unit (checked live 2026-11-22). With one index the series are
     unambiguous; with several, they can't be attributed, so ask for --index."""
     ids = require_list(payload, "indexIds", "search index metrics")
-    if len(ids) == 1:
-        return f"index {ids[0]}"
     if not ids:
         raise NoDataError(f"{namespace} has no Atlas Search or Vector Search index, so it has no "
                           "per-index metrics. Leave out --namespace to see the Search process itself.")
+    names = _index_names(ctx, cluster)
+    if len(ids) == 1:
+        return f"index {names.get(str(ids[0]), ids[0])}"
+    known = [names[str(i)] for i in ids if str(i) in names]
+    which = f"Its indexes: {', '.join(known)}." if known else INDEX_NAMES_HINT
     raise UsageError(f"{namespace} has {len(ids)} Search indexes, and Atlas's per-collection "
-                     "response doesn't say which series belongs to which. Name one with "
-                     f"--index <name>. {INDEX_NAMES_HINT}")
+                     f"response doesn't say which series belongs to which. Name one with "
+                     f"--index <name>. {which}")
+
+
+def _list_indexes(ctx: RunContext) -> Report:
+    cluster = ctx.flag("cluster")
+    if not cluster:
+        raise UsageError("--cluster is required")
+    payload = ctx.data_cli().api(Command.SEARCH_INDEXES, {"clusterName": cluster})
+    if not isinstance(payload, list):
+        raise AtlasCliError(f"search indexes: expected a list, got {str(payload)[:200]}")
+    report = Report("search", f"Atlas Search indexes on {cluster}", {"cluster": cluster})
+    section = Section("Indexes", ["namespace", "name", "type", "status", "queryable"])
+    for item in payload:
+        status = item.get("status")
+        section.rows.append([f"{item.get('database')}.{item.get('collectionName')}", item.get("name"),
+                             item.get("type"), status, item.get("queryable")])
+        section.data.append(item)
+        if status == "FAILED" or item.get("queryable") is False:
+            report.severities.append(Severity.WARN)
+    if not payload:
+        section.notes.append("no Search or Vector Search indexes on this cluster")
+    report.sections.append(section)
+    return report
 
 
 # The read-only identity can't list Search indexes (the listing needs data access), and the
 # metrics responses carry index IDs only, so the user has to bring the name.
 INDEX_NAMES_HINT = ("Index names are on the cluster's Search tab in the Atlas UI, or come from "
                     "db.<collection>.getSearchIndexes() in mongosh; the read-only metrics account "
-                    "can't list them.")
+                    "can't list them. A data-access profile with Project Data Access Read Only "
+                    "can: search --list-indexes.")

@@ -21,6 +21,10 @@ $AM query-shapes --cluster <name> --sort docs-ratio --namespace app.orders --com
 $AM query-shapes --cluster <name> --shape <queryShapeHash> --format json
 ```
 
+- The list also shows **rejected query shapes**: shapes the cluster refuses to run. Any is
+  a finding (exit 1), because every matching query fails, which the application sees as an
+  error, not as slowness.
+
 - `--sort` takes `total-time` (the default), `avg-time`, `count`, `p99`,
   `docs-examined`, `docs-ratio`, `keys-ratio`, `cpu` or `bytes-read`. Match it to the
   question: "slowest" → `p99` or `avg-time`; "most load" → `total-time` or `cpu`;

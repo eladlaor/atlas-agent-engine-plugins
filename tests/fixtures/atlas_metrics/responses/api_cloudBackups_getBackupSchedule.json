@@ -1,0 +1,24 @@
+{
+  "clusterName": "demo-cluster",
+  "nextSnapshot": "2026-11-20T19:22:21Z",
+  "restoreWindowDays": 7,
+  "policies": [
+    {
+      "id": "fake-policy",
+      "policyItems": [
+        {
+          "frequencyInterval": 6,
+          "frequencyType": "hourly",
+          "retentionUnit": "days",
+          "retentionValue": 7
+        },
+        {
+          "frequencyInterval": 1,
+          "frequencyType": "daily",
+          "retentionUnit": "days",
+          "retentionValue": 7
+        }
+      ]
+    }
+  ]
+}

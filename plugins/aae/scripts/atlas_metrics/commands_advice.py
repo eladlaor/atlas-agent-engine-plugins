@@ -14,17 +14,22 @@ from atlas_metrics.commands_cluster import (
     resolve_profile,
     window_for,
 )
+from atlas_metrics.commands_ops import add_cluster_context, managed_slow_ms
 from atlas_metrics.constants import (
     DEFAULT_HISTORY_WINDOW,
     DEFAULT_SLOW_LOG_LINES,
     DEFAULT_TOP_N,
     INCIDENT_PADDING_SECONDS,
-    MAX_PAGES,
-    PAGE_SIZE,
     Command,
     Source,
 )
-from atlas_metrics.context import RunContext, collect_atlas_notes, require_list, window_context
+from atlas_metrics.context import (
+    RunContext,
+    all_pages,
+    collect_atlas_notes,
+    require_list,
+    window_context,
+)
 from atlas_metrics.errors import AtlasCliError, UsageError
 from atlas_metrics.logging_setup import get_logger
 from atlas_metrics.report import Report, Section
@@ -116,9 +121,18 @@ def _schema(ctx: RunContext, cluster: str, report: Report) -> None:
     report.sections.append(section)
 
 
+def _managed_slow_ms(ctx: RunContext) -> str:
+    """Whether Atlas tunes the slow-operation threshold itself; it decides how many entries exist."""
+    return ("Managed slow ms is on: Atlas sets the slow-operation threshold from each node's "
+            "recent latency, so a quiet node logs few entries." if managed_slow_ms(ctx) else
+            "Managed slow ms is off: the threshold is the fixed 100 ms (or the cluster's "
+            "slowms), so a fast workload may log nothing here.")
+
+
 def _slow(ctx: RunContext, window: Window, namespaces: List[str], report: Report) -> None:
     _, nodes = nodes_for(ctx, default_nodes="primary")
     lines = ctx.args.lines or DEFAULT_SLOW_LOG_LINES
+    slow_ms_note = _managed_slow_ms(ctx)
     duration_ms = int(window.span.total_seconds() * 1000)
     for proc in nodes:
         ns_payload = ctx.cli.api(Command.ADVISOR_NAMESPACES, {
@@ -145,6 +159,7 @@ def _slow(ctx: RunContext, window: Window, namespaces: List[str], report: Report
             section.data.append(entry)
         section.notes.append(f"namespaces with slow queries: {', '.join(filter(None, slow_ns)) or 'none'}")
         section.notes.append("Full log lines are in --format json (field 'line').")
+        section.notes.append(slow_ms_note)
         report.sections.append(section)
 
 
@@ -172,6 +187,7 @@ def cmd_incident(ctx: RunContext) -> Report:
                        SNAPSHOT_COLUMNS + ["peak at"], node_window=window)
     _alerts(ctx, cluster, window, report)
     _events(ctx, cluster, window, report)
+    add_cluster_context(ctx, cluster, window, report)
     return report
 
 
@@ -193,26 +209,10 @@ def _open_during(alert: Dict[str, Any], window: Window) -> bool:
     return created <= window.end and (resolved is None or resolved >= window.start)
 
 
-def _all_pages(ctx: RunContext, command: Tuple[str, ...], params: Dict[str, Any], what: str,
-               section: Section) -> List[Dict[str, Any]]:
-    """Every page of a `results` list endpoint, up to MAX_PAGES (then a note says so)."""
-    items: List[Dict[str, Any]] = []
-    for page in range(1, MAX_PAGES + 1):
-        payload = ctx.cli.api(command, {**params, "itemsPerPage": PAGE_SIZE, "pageNum": page})
-        batch = require_list(payload, "results", what)
-        items += batch
-        total = payload.get("totalCount") if isinstance(payload, dict) else None
-        if len(batch) < PAGE_SIZE or (isinstance(total, int) and len(items) >= total):
-            return items
-    section.notes.append(f"Stopped after {MAX_PAGES * PAGE_SIZE} {what}; any further ones were "
-                         "not fetched, so this list may be incomplete.")
-    return items
-
-
 def _alerts(ctx: RunContext, cluster: str, window: Window, report: Report) -> None:
     section = Section("Alerts open at any time during the window",
                       ["created", "resolved", "status", "severity", "event", "metric", "host"])
-    for alert in _all_pages(ctx, Command.ALERTS, {}, "alerts", section):
+    for alert in all_pages(ctx.cli, Command.ALERTS, {}, "alerts", section):
         if alert.get("clusterName") not in (None, cluster):
             continue
         if not _open_during(alert, window):
@@ -226,7 +226,7 @@ def _alerts(ctx: RunContext, cluster: str, window: Window, report: Report) -> No
 
 def _events(ctx: RunContext, cluster: str, window: Window, report: Report) -> None:
     section = Section("Project events in the window", ["created", "event", "host", "user"])
-    events = list(_all_pages(ctx, Command.EVENTS, {
+    events = list(all_pages(ctx.cli, Command.EVENTS, {
         "clusterNames": [cluster], "minDate": iso(window.start), "maxDate": iso(window.end)},
         "events", section))
     events.sort(key=lambda e: e.get("created") or "")

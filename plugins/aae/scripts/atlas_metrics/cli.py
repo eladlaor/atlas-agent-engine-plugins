@@ -10,12 +10,18 @@ from atlas_metrics.atlas_cli import AtlasCli
 from atlas_metrics.commands_admin import cmd_doctor, cmd_profiles
 from atlas_metrics.commands_advice import ADVISOR_PARTS, cmd_advisor, cmd_incident
 from atlas_metrics.commands_cluster import cmd_hosts, cmd_process, cmd_storage
+from atlas_metrics.commands_data import cmd_access, cmd_logs
 from atlas_metrics.commands_finer import SHAPE_SORTS, cmd_collections, cmd_query_shapes, cmd_search
+from atlas_metrics.commands_ops import cmd_backup, cmd_config
+from atlas_metrics.commands_shards import cmd_shards
 from atlas_metrics.constants import (
     ENGINE_NAME,
     EXIT_FINDINGS,
     EXIT_INTERNAL,
     EXIT_OK,
+    LOG_NAMES,
+    SHARD_MEASUREMENTS,
+    SHARD_NODE_TYPES,
     ClusterView,
     Granularity,
     NodeSelector,
@@ -48,6 +54,9 @@ def _common(p: argparse.ArgumentParser) -> None:
     g.add_argument("--cluster", help="cluster name (default: config defaults.cluster)")
     g.add_argument("--project-id", help="Atlas project ID (default: the CLI profile's project)")
     g.add_argument("--atlas-profile", help="atlas CLI profile name (-P)")
+    g.add_argument("--data-profile",
+                   help="optional second atlas CLI profile for logs, access and Search index "
+                        "names (default: config defaults.data_access_profile)")
     o = p.add_argument_group("output")
     o.add_argument("--format", choices=[f.value for f in OutputFormat])
     o.add_argument("--config", help="config file (default: ~/.config/atlas-metrics/config.json)")
@@ -110,6 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     _common(p), _window(p), _profile(p)
     p.add_argument("--namespace", action="append", help="db.collection (repeatable)")
     p.add_argument("--view", choices=[v.value.lower() for v in ClusterView])
+    p.add_argument("--host", help="measure on the nodes whose hostname contains this text")
     p.add_argument("--top", type=_positive_int)
 
     p = sub.add_parser("query-shapes", help="per query-shape statistics, or one shape in full")
@@ -126,6 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
     _common(p), _window(p), _nodes(p), _profile(p)
     p.add_argument("--namespace", action="append", help="db.collection of the indexed collection")
     p.add_argument("--index", help="one Search index name")
+    p.add_argument("--list-indexes", action="store_true",
+                   help="list the cluster's Search indexes and their status (data-access profile)")
 
     p = sub.add_parser("advisor", help="slow queries, suggested / droppable indexes, schema advice")
     _common(p), _window(p), _nodes(p)
@@ -137,6 +149,27 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("incident", help="metrics + alerts + events around a time")
     _common(p), _window(p), _nodes(p), _profile(p)
     p.add_argument("--pad-minutes", type=int, help="context before/after the window (default 15)")
+
+    p = sub.add_parser("shards", help="sharded clusters: balancer, config servers, load per shard")
+    _common(p), _window(p)
+    p.add_argument("--measurement", action="append", choices=SHARD_MEASUREMENTS,
+                   help="also a series per shard over the window (repeatable)")
+    p.add_argument("--node-type", choices=SHARD_NODE_TYPES, help="members averaged per shard")
+
+    p = sub.add_parser("config", help="advanced configuration, maintenance, alert thresholds")
+    _common(p)
+
+    p = sub.add_parser("backup", help="snapshot policy, snapshots on schedule, online archives")
+    _common(p)
+
+    p = sub.add_parser("logs", help="download one node's log and summarize it (data-access profile)")
+    _common(p), _window(p), _nodes(p)
+    p.add_argument("--log", choices=LOG_NAMES, default=LOG_NAMES[0])
+    p.add_argument("--output-dir", help="where to keep the .log.gz (default: current directory)")
+
+    p = sub.add_parser("access", help="failed database logins (data-access profile)")
+    _common(p), _window(p)
+    p.add_argument("--lines", type=_positive_int, help="most access-log entries to fetch")
 
     p = sub.add_parser("profiles", help="list / show / measurements / validate / init")
     _common(p)
@@ -159,6 +192,11 @@ _DISPATCH: Dict[str, Callable[[RunContext], Report]] = {
     "search": cmd_search,
     "advisor": cmd_advisor,
     "incident": cmd_incident,
+    "shards": cmd_shards,
+    "config": cmd_config,
+    "backup": cmd_backup,
+    "logs": cmd_logs,
+    "access": cmd_access,
     "profiles": cmd_profiles,
     "doctor": cmd_doctor,
 }
@@ -184,7 +222,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             cli = AtlasCli(project_id=args.project_id or config.default("project_id"),
                            profile=args.atlas_profile or config.default("atlas_profile"))
-        ctx = RunContext(cli=cli, config=config, args=args, fmt=fmt)  # type: ignore[arg-type]
+        ctx = RunContext(cli=cli, config=config, args=args, fmt=fmt,  # type: ignore[arg-type]
+                         data_profile=args.data_profile or config.default("data_access_profile") or "")
         report = _DISPATCH[args.command](ctx)
         for note in ctx.notes:
             report.add_warning(note)

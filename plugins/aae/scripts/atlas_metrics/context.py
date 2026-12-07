@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from atlas_metrics.atlas_cli import AtlasCli
-from atlas_metrics.constants import OutputFormat, Severity
-from atlas_metrics.errors import AtlasCliError
+from atlas_metrics.constants import DATA_PROFILE_HINT, MAX_PAGES, PAGE_SIZE, OutputFormat, Severity
+from atlas_metrics.errors import AtlasCliError, UsageError
 from atlas_metrics.profiles import Config
-from atlas_metrics.report import Report
+from atlas_metrics.report import Report, Section
 from atlas_metrics.summarize import SeriesSummary, human
 from atlas_metrics.time_window import Window, iso
 
@@ -25,6 +25,22 @@ class RunContext:
     # Measurement names Atlas rejected, per process, so they aren't re-requested for
     # every disk or database of the same node.
     rejected: Dict[str, Set[str]] = field(default_factory=dict)
+    # The optional second account for logs, access history and Search index names.
+    data_profile: str = ""
+    _data_cli: Optional[AtlasCli] = None
+
+    def data_cli(self) -> AtlasCli:
+        """The data-access CLI, created on first use; a UsageError if none is configured."""
+        if not self.data_profile:
+            raise UsageError(DATA_PROFILE_HINT)
+        if self.data_profile == self.cli.profile:
+            raise UsageError(f"the data-access profile {self.data_profile!r} is the same as the "
+                             "main one; it must be a separate account so the read-only one "
+                             "stays read-only")
+        if self._data_cli is None:
+            self._data_cli = AtlasCli(project_id=self.cli.project_id, profile=self.data_profile,
+                                      data_access=True)
+        return self._data_cli
 
     def flag(self, name: str, config_key: str = "", fallback: str = "") -> str:
         """Flag value, else the config default, else the built-in fallback."""
@@ -42,6 +58,22 @@ def require_list(payload: Any, key: str, what: str) -> List[Any]:
         raise AtlasCliError(f"{what}: expected a '{key}' list in the response, got: "
                             f"{str(payload)[:200]}")
     return payload[key]
+
+
+def all_pages(cli: AtlasCli, command: Tuple[str, ...], params: Dict[str, Any], what: str,
+              section: Section) -> List[Dict[str, Any]]:
+    """Every page of a `results` list endpoint, up to MAX_PAGES (then a note says so)."""
+    items: List[Dict[str, Any]] = []
+    for page in range(1, MAX_PAGES + 1):
+        payload = cli.api(command, {**params, "itemsPerPage": PAGE_SIZE, "pageNum": page})
+        batch = require_list(payload, "results", what)
+        items += batch
+        total = payload.get("totalCount") if isinstance(payload, dict) else None
+        if len(batch) < PAGE_SIZE or (isinstance(total, int) and len(items) >= total):
+            return items
+    section.notes.append(f"Stopped after {MAX_PAGES * PAGE_SIZE} {what}; any further ones were "
+                         "not fetched, so this list may be incomplete.")
+    return items
 
 
 def collect_atlas_notes(report: Report, payload: Any) -> None:

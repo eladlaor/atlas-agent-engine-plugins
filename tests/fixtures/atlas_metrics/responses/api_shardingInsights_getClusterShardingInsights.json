@@ -1,0 +1,8 @@
+{
+  "totalShards": 2,
+  "balancerState": "IDLE",
+  "configServerStatus": "AVAILABLE",
+  "balancingWindow": {
+    "status": "NOT_CONFIGURED"
+  }
+}

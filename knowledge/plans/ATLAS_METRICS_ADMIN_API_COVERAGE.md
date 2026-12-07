@@ -14,6 +14,17 @@
 
 ## Summary
 
+**Status: phases 1 to 4 shipped in 1.0.0 (2026-12-07); phase 5 is open.** The CHANGELOG
+records what shipped. Differences from the plan below:
+
+- **Dropped:**
+  - restore jobs, exports, the compliance policy and outage simulations, because the
+    read-only roles get 401;
+  - `listEventTypes` and `listMatcherFieldNames`, because they are not project-scoped;
+  - per-node suggested indexes, because the cluster-level call already covers them.
+- **Phase 4's role** is Project Cluster Log Viewer, not Project Data Access Read Only. The
+  latter is needed only for Search index names.
+
 The engine calls 18 of the Atlas Administration API's read operations through `atlas api`,
 plus 6 curated CLI commands. Atlas CLI 1.60.1 exposes 525 operations in 60 tags, and about
 269 of them are reads. "All of the Admin API" isn't the right target for a read-only metrics

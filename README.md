@@ -59,7 +59,7 @@ One plugin, `aae`:
 | `aae-add-agent` | Skill | Adds one agent to an existing AAE monorepo. `agentengine create` only scaffolds whole new projects. |
 | `aae-delete-agent` | Skill | Tears one agent down completely. `workspace delete` alone leaves secrets, sessions and the database user behind. |
 | `aae-rename-atlas-cluster` | Skill | Atlas clusters cannot be renamed, so this runs the migration that stands in for one: preflight, create the target, move the data and rebuild the Search indexes, re-link the platform, rotate `MONGODB_URI`, redeploy, verify. The additive phases run unattended; the cutover takes one confirmation, and the old cluster is never deleted for you. |
-| `atlas-metrics-*` (9 skills) | Skills + script | Read-only Atlas cluster monitoring through the `atlas` CLI: snapshot, history with week-over-week comparison, storage, collection latency, query shapes, Search, the Performance Advisor, incident timelines, and your own profiles and thresholds. See [Atlas cluster metrics](#atlas-cluster-metrics). |
+| `atlas-metrics-*` (13 skills) | Skills + script | Read-only Atlas cluster monitoring through the `atlas` CLI: snapshot, history with week-over-week comparison, storage, collection latency, query shapes, Search, the Performance Advisor, incident timelines, shards, configuration, backups, server logs and failed logins, and your own profiles and thresholds. See [Atlas cluster metrics](#atlas-cluster-metrics). |
 | `aae-docs-watch` | Skill | Checks the AAE docs on demand, either by comparing page hashes with the last run or by reading the publishing repository's git history. Detection is deterministic with no AI involved; the model reads only the per-page diffs, and only when something changed. |
 | CLI reference guard | Script | `aae-cli-docs-check.sh` compares the `agentengine` binary's own command tree against the published CLI reference pages and exits non-zero if they disagree. |
 | Release watch | Script | `aae-release-check.sh` compares the CLI and SDK versions the knowledge base was verified against (`kb-versions.json`) with the latest releases on GitHub, PyPI and npm. For a new CLI release it verifies the binary's checksum and signature and runs the CLI reference guard against it, without installing anything. |
@@ -134,9 +134,11 @@ when asked**. Until you do, Codex skips it and you get no session-start notices.
 ### Atlas cluster metrics
 
 Ask: "how is my cluster `prod` doing?", "which collection got slower since yesterday?",
-"what happened at 14:00?". Nine read-only `atlas-metrics-*` skills answer from the
-monitoring data Atlas already records, from cluster down to single query, over any time
-window, against thresholds you can tune. The same engine runs from a shell:
+"what happened at 14:00?", "are backups on schedule?". Thirteen read-only
+`atlas-metrics-*` skills answer from what Atlas already records: metrics from cluster
+and shard down to single query, over any time window, against thresholds you can tune;
+the cluster's configuration and backups; and, with an optional log-viewer account, its
+server logs and failed logins. The same engine runs from a shell:
 
 ```bash
 plugins/aae/scripts/atlas-metrics.sh doctor --cluster prod
@@ -151,14 +153,17 @@ Observability Viewer**, save it as the `atlas` CLI profile `metrics`, and set
 organization requires an API access list, add the IPs you work from.
 
 Every command was run live with Atlas CLI 1.60.1 on 2026-11-24, including on a cluster
-under real agent load. The 0.9.0 fixes were checked live on 2026-11-26.
+under real agent load. The 0.9.0 fixes were checked live on 2026-11-26, and the 1.0.0
+additions on 2026-12-07.
 
 The following hasn't yet been tested with real content:
 
 - Performance Advisor index suggestions and schema advice
 - Search query counts above zero
-- Sharded clusters (mongos and config servers)
+- Sharded clusters (mongos, config servers and the `shards` skill)
 - 10-second data (needs premium monitoring, which comes with an M40 or larger cluster)
+- Server logs, failed logins and Search index names (they need the optional second account)
+- Rejected query shapes, overload simulations and online archives
 
 **Setup and troubleshooting: [Atlas metrics user guide](knowledge/atlas_metrics/ATLAS_METRICS_USER_GUIDE.md)**
 ([troubleshooting section](knowledge/atlas_metrics/ATLAS_METRICS_USER_GUIDE.md#troubleshooting)).
@@ -178,7 +183,7 @@ work, and their settings: [`HOW_IT_WORKS.md`](plugins/aae/skills/aae-docs-watch/
 
 ## Status and caveats
 
-- **Version 0.9.0.** What changed in each release: [changelog](CHANGELOG.md).
+- **Version 1.0.0.** What changed in each release: [changelog](CHANGELOG.md).
 - **Tested in Claude Code**, including the `--update-kb` runner. In Codex (codex-cli
   0.162.1) the plugin installs and the skills load; that check predates `atlas-cli`,
   `aae-roadmap`, `aae-rename-atlas-cluster` and the `atlas-metrics-*` skills, which are

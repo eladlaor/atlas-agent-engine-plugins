@@ -36,6 +36,9 @@ from atlas_metrics.constants import (
     INVALID_MEASUREMENT_CODE,
     ACCESS_LIST_ERROR_CODES,
     ACCESS_LIST_HINT,
+    DATA_ACCESS_COMMANDS,
+    DATA_PROFILE_HINT,
+    Command,
 )
 from atlas_metrics.errors import AtlasCliError, InvalidMeasurementError, ReadOnlyViolation
 from atlas_metrics.logging_setup import get_logger
@@ -61,6 +64,13 @@ def _command_prefix(argv: Sequence[str]) -> Optional[Tuple[str, ...]]:
         if tuple(argv[: len(allowed)]) == allowed:
             return allowed
     return None
+
+
+def _error_detail(proc: "subprocess.CompletedProcess[str]") -> str:
+    """Everything the CLI said about a failure. For an `atlas api` error, CLI 1.60.1 prints the
+    JSON error body (with Atlas's errorCode) on stdout and only a generic line on stderr
+    (seen live 2026-12-07), so reading one stream loses the reason."""
+    return " ".join(part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip())
 
 
 def _is_auth_failure(detail: str) -> bool:
@@ -106,9 +116,13 @@ def child_environment(profile: str) -> Dict[str, str]:
 class AtlasCli:
     """Runs read-only atlas commands for one project and one CLI profile."""
 
-    def __init__(self, project_id: str = "", profile: str = "", binary: str = "") -> None:
+    def __init__(self, project_id: str = "", profile: str = "", binary: str = "",
+                 data_access: bool = False) -> None:
         self.project_id = project_id
         self.profile = profile
+        # The data-access instance runs only DATA_ACCESS_COMMANDS (plus whoami); the main one
+        # never runs them, so the stronger account is used for nothing else.
+        self.data_access = data_access
         self.binary = binary or os.environ.get(ATLAS_BINARY_ENV) or DEFAULT_ATLAS_BINARY
         self.env = child_environment(profile)
         if shutil.which(self.binary) is None:
@@ -134,9 +148,28 @@ class AtlasCli:
             return payload[_ENVELOPE_KEY]
         return payload
 
+    def download(self, argv: Sequence[str], params: Dict[str, Any], path: str) -> int:
+        """Run an `atlas api` operation whose answer is a file (a .gz log); returns its size."""
+        args = (list(argv) + self._flags(params) + [API_VERSION_FLAG, api_version(argv),
+                                                     "--outputFile", path]
+                + self._target(API_PROJECT_FLAG))
+        self._run(argv, args)
+        try:
+            size = os.path.getsize(path)
+        except OSError as exc:
+            raise AtlasCliError(f"atlas {' '.join(argv)} reported success but wrote no file "
+                                f"at {path}: {exc}") from exc
+        if size == 0:
+            raise AtlasCliError(f"atlas {' '.join(argv)} wrote an empty file at {path}")
+        return size
+
     def help_ok(self, argv: Sequence[str]) -> Tuple[bool, str]:
-        """True if `atlas <argv> --help` succeeds. Used by `doctor` only."""
-        self._guard(argv)
+        """True if `atlas <argv> --help` succeeds. Used by `doctor` only.
+
+        Checks the allowlist but not which profile may run the command: `--help` makes no
+        Atlas call, and doctor checks the data-access commands exist too."""
+        if _command_prefix(argv) is None:
+            raise ReadOnlyViolation(f"refusing to check 'atlas {' '.join(argv)}': not allowlisted")
         try:
             proc = subprocess.run(
                 [self.binary, *argv, "--help"],
@@ -167,7 +200,7 @@ class AtlasCli:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise AtlasCliError(f"could not run atlas {' '.join(argv)}: {exc}") from exc
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout).strip()
+            detail = _error_detail(proc)
             fix = failure_hint(detail)
             hint = f" {fix}" if fix else ""
             raise AtlasCliError(f"atlas {' '.join(argv)} failed: {detail}{hint}")
@@ -191,7 +224,14 @@ class AtlasCli:
     # ----------------------------------------------------------------- private
 
     def _guard(self, argv: Sequence[str]) -> None:
-        if _command_prefix(argv) is None:
+        prefix = _command_prefix(argv)
+        if prefix in DATA_ACCESS_COMMANDS and not self.data_access:
+            raise AtlasCliError(f"atlas {' '.join(argv)} runs only through the data-access "
+                                f"profile, never the read-only one. {DATA_PROFILE_HINT}")
+        if self.data_access and prefix not in DATA_ACCESS_COMMANDS | {Command.AUTH_WHOAMI}:
+            raise ReadOnlyViolation(f"the data-access profile runs only the log, access-history "
+                                    f"and Search-index reads, not 'atlas {' '.join(argv)}'")
+        if prefix is None:
             log.error("refused non-allowlisted command", extra={"argv": list(argv)})
             raise ReadOnlyViolation(
                 f"refusing to run 'atlas {' '.join(argv)}': it is not on the read-only "
@@ -222,6 +262,17 @@ class AtlasCli:
         return out
 
     def _run_json(self, argv: Sequence[str], full_args: Sequence[str]) -> Any:
+        text = self._run(argv, full_args)
+        shown = " ".join(["atlas", *full_args])
+        try:
+            return json.loads(text) if text else None
+        except json.JSONDecodeError as exc:
+            log.error("atlas returned non-JSON", extra={"command": shown, "head": text[:300]})
+            raise AtlasCliError(f"{shown}\n  returned output that is not JSON: {text[:300]}",
+                                {"command": shown}) from exc
+
+    def _run(self, argv: Sequence[str], full_args: Sequence[str]) -> str:
+        """Run one allowlisted call: its stdout, or an AtlasCliError with the CLI's own error."""
         self._guard(argv)
         cmd = [self.binary, *full_args]
         shown = " ".join(["atlas", *full_args])
@@ -237,7 +288,7 @@ class AtlasCli:
             log.error("atlas could not start", extra={"command": shown, "error": str(exc)})
             raise AtlasCliError(f"could not start atlas: {exc}", {"command": shown}) from exc
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout).strip()
+            detail = _error_detail(proc)
             rejected = _INVALID_MEASUREMENT.search(detail)
             if INVALID_MEASUREMENT_CODE in detail and rejected:
                 log.info("measurement rejected", extra={"command": shown,
@@ -257,10 +308,4 @@ class AtlasCli:
             hint = f"\n  {fix}" if fix else ""
             raise AtlasCliError(f"{shown}\n  failed (exit {proc.returncode}): {detail}{hint}",
                                 {"command": shown, "rc": proc.returncode})
-        text = proc.stdout.strip()
-        try:
-            return json.loads(text) if text else None
-        except json.JSONDecodeError as exc:
-            log.error("atlas returned non-JSON", extra={"command": shown, "head": text[:300]})
-            raise AtlasCliError(f"{shown}\n  returned output that is not JSON: {text[:300]}",
-                                {"command": shown}) from exc
+        return proc.stdout.strip()

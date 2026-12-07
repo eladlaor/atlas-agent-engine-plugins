@@ -1,0 +1,14 @@
+{
+  "changeStreamOptionsPreAndPostImagesExpireAfterSeconds": null,
+  "chunkMigrationConcurrency": null,
+  "customOpensslCipherConfigTls12": [],
+  "defaultMaxTimeMS": null,
+  "javascriptEnabled": true,
+  "minimumEnabledTlsProtocol": "TLS1_2",
+  "noTableScan": false,
+  "oplogMinRetentionHours": null,
+  "oplogSizeMB": null,
+  "queryStatsLogVerbosity": 1,
+  "tlsCipherConfigMode": "DEFAULT",
+  "transactionLifetimeLimitSeconds": null
+}

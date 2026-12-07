@@ -4,7 +4,8 @@ The config file is JSON so the engine stays standard-library only:
 
     {
       "defaults": {"project_id": "...", "cluster": "...", "nodes": "primary",
-                   "format": "table", "last": "6h", "atlas_profile": "work"},
+                   "format": "table", "last": "6h", "atlas_profile": "work",
+                   "data_access_profile": "metrics-logs"},
       "profiles": {
         "my-cpu": {"extends": "cpu", "add": ["SYSTEM_CPU_IRQ"], "remove": [],
                    "thresholds": {"PROCESS_NORMALIZED_CPU_USER": {"warn": 50}}}
@@ -48,7 +49,8 @@ CATALOG_BY_SOURCE = {
     Source.SEARCH_INDEX: catalog.SEARCH_INDEX_MEASUREMENTS,
     Source.SEARCH_HARDWARE: catalog.SEARCH_HARDWARE_MEASUREMENTS,
 }
-_DEFAULT_KEYS = {"project_id", "atlas_profile", "cluster", "nodes", "format", "last"}
+_DEFAULT_KEYS = {"project_id", "atlas_profile", "data_access_profile", "cluster", "nodes", "format",
+                 "last"}
 _PROFILE_KEYS = {"source", "description", "measurements", "thresholds", "extends", "add", "remove"}
 _THRESHOLD_KEYS = {"warn", "crit", "direction", "units", "stat"}
 _STATS = ("min", "avg", "max", "last", "p95")

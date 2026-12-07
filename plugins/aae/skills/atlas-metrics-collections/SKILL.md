@@ -19,7 +19,11 @@ $AM collections --cluster <name> --last 6h                       # top 10 namesp
 $AM collections --cluster <name> --namespace app.orders --namespace app.users
 $AM collections --cluster <name> --profile collection-percentiles --top 5
 $AM collections --cluster <name> --view secondary --last 1h      # reads served by secondaries
+$AM collections --cluster <name> --host shard-00-01              # measured on one node
 ```
+
+- `--host` measures on the nodes whose hostname contains the text, each with its own
+  busiest-namespace ranking. It can't be combined with `--view`.
 
 - `--view primary|secondary|individual_process` picks which nodes' traffic is
   aggregated. The default is `primary`.

@@ -123,9 +123,14 @@ if [ -n "$END" ]; then INCIDENT_WIN="$(win 2h)"; else
   INCIDENT_WIN="--start $(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc)-d.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
 fi
 run "incident 2h"                incident "${TARGET[@]}" $INCIDENT_WIN
+run "config"                     config "${TARGET[@]}"
+run "backup"                     backup "${TARGET[@]}"
+# A replica set must be refused (exit 2); a sharded cluster must answer.
+if [ -n "${SHARDED:-}" ]; then run "shards" shards "${TARGET[@]}" $(win 6h) --measurement SYSTEM_CPU
+else EXPECT_REFUSAL=1 run "shards on a replica set" shards "${TARGET[@]}"; fi
 echo
 echo "doctor:"
-grep -E '^(atlas CLI|authentication|commands|config|cluster)' "${OUT_DIR}/doctor.txt" \
+grep -E '^(atlas CLI|authentication|commands|config|exported|data-access|cluster)' "${OUT_DIR}/doctor.txt" \
   | sed -E 's/[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+){2,}(:[0-9]+)?/<host>/g; s/[0-9a-f]{24}/<id>/g; s/mdb_sa_id_[0-9a-f]+/mdb_sa_id_…/g'
 echo
 echo "raw JSON (contains hostnames; do not publish): ${OUT_DIR}"

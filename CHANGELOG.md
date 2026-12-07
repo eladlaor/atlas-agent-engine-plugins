@@ -12,9 +12,47 @@ is why their headers carry a separate "Plugin version:" line.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-07
+
 ### Added
 
+- `atlas-metrics-shards`: balancer state, config server availability, the balancing window,
+  data size and load per shard with the skew between shards, and optional time series per
+  shard. Atlas's own per-shard alerts raise the verdict; a replica set gets a plain "not
+  sharded" answer.
+- `atlas-metrics-config`: the cluster's advanced settings that are set, a pending
+  configuration change, the maintenance window, adaptive load shedding, overload
+  simulations, managed slow ms, and every enabled metric alert threshold.
+- `atlas-metrics-backup`: the snapshot policy and every snapshot, judged against the
+  policy (the newest completed snapshot older than 2× the most frequent interval warns, 4×
+  is critical), failed snapshots, and online archives.
+- `atlas-metrics-logs`: download one node's mongod, mongos or audit log for a window and
+  summarize it by severity with the most frequent errors, and list failed database logins
+  by user, address and reason. Both run as an optional second account with Project Cluster
+  Log Viewer (`--data-profile` or `defaults.data_access_profile`); the read-only account
+  never runs these calls and the second account runs nothing else.
+- `collections --host`: collection latency measured on chosen nodes.
+- `query-shapes` lists rejected query shapes; any is a finding.
+- `advisor` says whether managed slow ms is on, which decides how many slow queries exist.
+- `incident` adds a cluster-context section: a pending change, the maintenance window,
+  adaptive settings, and overload simulations that overlapped the window.
+- `search --list-indexes`, and index names instead of IDs, through the second account when
+  it also has Project Data Access Read Only.
+- `doctor` warns when exported `MONGODB_ATLAS_CLIENT_ID`/`_SECRET` decide the identity
+  because no profile is named, and checks the second account's login.
 - Knowledge base: what one tool call can handle inside the fixed 0.5 vCPU / 2 GB sandbox, with memory ceilings and CPU-time estimates per workload type and the workarounds.
+
+### Changed
+
+- The engine now calls 42 read operations, up from 23. Each new one is pinned to an API
+  version and covered by offline tests; their mutating siblings are on the tested
+  never-allow list.
+
+### Fixed
+
+- Atlas's error code was dropped from every failed `atlas api` call: CLI 1.60.1 prints the
+  JSON error body on stdout and only a generic line on stderr, and the engine read stderr
+  alone. Error messages now carry the reason.
 
 ## [0.9.0] - 2026-11-26
 
@@ -372,7 +410,8 @@ First release as a standalone repository. Earlier history lives in the `aae` plu
 
 - Internal hostnames and personal model aliases from `aae-guide` examples.
 
-[Unreleased]: https://github.com/eladlaor/atlas-agent-engine-plugins/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/eladlaor/atlas-agent-engine-plugins/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/eladlaor/atlas-agent-engine-plugins/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/eladlaor/atlas-agent-engine-plugins/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/eladlaor/atlas-agent-engine-plugins/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/eladlaor/atlas-agent-engine-plugins/compare/v0.6.0...v0.7.0

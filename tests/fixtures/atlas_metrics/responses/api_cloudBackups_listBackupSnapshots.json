@@ -1,0 +1,25 @@
+{
+  "totalCount": 2,
+  "results": [
+    {
+      "id": "fake-snap-2",
+      "createdAt": "2026-11-20T13:22:00Z",
+      "status": "completed",
+      "snapshotType": "scheduled",
+      "frequencyType": "hourly",
+      "storageSizeBytes": 2500000000,
+      "expiresAt": "2026-11-27T13:22:00Z",
+      "type": "replicaSet"
+    },
+    {
+      "id": "fake-snap-1",
+      "createdAt": "2026-11-20T07:22:00Z",
+      "status": "completed",
+      "snapshotType": "scheduled",
+      "frequencyType": "hourly",
+      "storageSizeBytes": 2490000000,
+      "expiresAt": "2026-11-27T07:22:00Z",
+      "type": "replicaSet"
+    }
+  ]
+}

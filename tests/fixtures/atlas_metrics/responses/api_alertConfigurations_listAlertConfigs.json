@@ -1,0 +1,35 @@
+{
+  "totalCount": 3,
+  "results": [
+    {
+      "id": "fake-alert-config-1",
+      "enabled": true,
+      "eventTypeName": "OUTSIDE_METRIC_THRESHOLD",
+      "metricThreshold": {
+        "metricName": "NORMALIZED_SYSTEM_CPU_USER",
+        "operator": "GREATER_THAN",
+        "threshold": 90,
+        "units": "RAW",
+        "mode": "AVERAGE"
+      }
+    },
+    {
+      "id": "fake-alert-config-2",
+      "enabled": false,
+      "eventTypeName": "OUTSIDE_METRIC_THRESHOLD",
+      "metricThreshold": {
+        "metricName": "CONNECTIONS_PERCENT",
+        "operator": "GREATER_THAN",
+        "threshold": 80,
+        "units": "RAW",
+        "mode": "AVERAGE"
+      }
+    },
+    {
+      "id": "fake-alert-config-3",
+      "enabled": true,
+      "eventTypeName": "CLUSTER_BLOCK_WRITE",
+      "matchers": []
+    }
+  ]
+}

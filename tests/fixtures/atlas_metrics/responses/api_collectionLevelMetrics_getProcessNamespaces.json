@@ -1,0 +1,7 @@
+{
+  "identifierId": "atlas-abc123-shard-00-00.abcde.example.net:27017",
+  "rankedNamespaces": [
+    "app.orders",
+    "app.users"
+  ]
+}

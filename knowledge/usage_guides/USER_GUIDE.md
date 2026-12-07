@@ -332,8 +332,9 @@ the plugin ships only the public ones. In Codex it is a skill with no ledger.
 ## How do I check my Atlas cluster's metrics?
 
 Ask: "how is my cluster doing?", "which collection is slow?", "what happened at 14:00?".
-Nine read-only `atlas-metrics-*` skills answer from Atlas's monitoring data through the
-`atlas` CLI, at scopes from the whole cluster down to one query pattern or Search index.
+Thirteen read-only `atlas-metrics-*` skills answer through the `atlas` CLI, at scopes
+from the whole cluster and its shards down to one query pattern or Search index, and
+also report the cluster's configuration, backups, server logs and failed logins.
 Their own guide covers setup, profiles, thresholds and troubleshooting:
 [`ATLAS_METRICS_USER_GUIDE.md`](../atlas_metrics/ATLAS_METRICS_USER_GUIDE.md).
 

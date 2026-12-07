@@ -1,0 +1,47 @@
+{
+  "totalCount": 2,
+  "results": [
+    {
+      "replicaSetName": "atlas-abc123-shard-0",
+      "dataSizeBytes": 4000000000,
+      "shardedCollections": 3,
+      "cpuUtilization": {
+        "averagePercent": 21.5,
+        "maximumPercent": 40.0
+      },
+      "readOperationsPerSecond": {
+        "average": 120.0,
+        "maximum": 300.0
+      },
+      "writeOperationsPerSecond": {
+        "average": 30.0,
+        "maximum": 80.0
+      },
+      "readLatencyMicroseconds": 850.0,
+      "rangeDeleterTasks": 0,
+      "alerts": [],
+      "warnings": []
+    },
+    {
+      "replicaSetName": "atlas-abc123-shard-1",
+      "dataSizeBytes": 1000000000,
+      "shardedCollections": 3,
+      "cpuUtilization": {
+        "averagePercent": 9.0,
+        "maximumPercent": 15.0
+      },
+      "readOperationsPerSecond": {
+        "average": 40.0,
+        "maximum": 90.0
+      },
+      "writeOperationsPerSecond": {
+        "average": 10.0,
+        "maximum": 25.0
+      },
+      "readLatencyMicroseconds": 600.0,
+      "rangeDeleterTasks": 2,
+      "alerts": [],
+      "warnings": []
+    }
+  ]
+}

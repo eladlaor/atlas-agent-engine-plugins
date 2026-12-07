@@ -28,6 +28,9 @@ $AM advisor --cluster <name> --part slow-queries --nodes all --format json   # f
 
 - Slow queries are read per node, from the primary by default. Use `--nodes all`
   when secondaries serve reads.
+- Each slow-query section says whether **managed slow ms** is on. When it is, Atlas sets
+  the threshold from recent latency, so a quiet node logs few entries; when it is off, a
+  fast workload may log none.
 - The window applies to slow queries and suggested indexes. Drop candidates and
   schema advice are Atlas's current view, whatever the window.
 

@@ -1,0 +1,20 @@
+[
+  {
+    "indexID": "fake-index-id-1",
+    "name": "orders_search",
+    "database": "app",
+    "collectionName": "orders",
+    "type": "search",
+    "status": "READY",
+    "queryable": true
+  },
+  {
+    "indexID": "fake-index-id-2",
+    "name": "orders_vectors",
+    "database": "app",
+    "collectionName": "orders",
+    "type": "vectorSearch",
+    "status": "READY",
+    "queryable": true
+  }
+]

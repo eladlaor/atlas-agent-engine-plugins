@@ -28,11 +28,13 @@
 
 ## Summary
 
-Nine read-only skills that turn the monitoring data Atlas already records about a
-cluster into answers: cluster, node, disk, database, collection, query pattern and
-Search index, over any time window, against thresholds you can change. They never
-connect to your database, never see your documents, and never change anything; when a
-fix needs a change (an index, a pin), they tell you what to do.
+Thirteen read-only skills that turn what Atlas already records about a cluster into
+answers: cluster, shard, node, disk, database, collection, query pattern and Search
+index metrics over any time window, against thresholds you can change, plus the
+cluster's configuration, backups and, with an optional log-viewer account, its server
+logs and failed logins. They never connect to your database, never read your documents,
+and never change anything; when a fix needs a change (an index, a pin), they tell you
+what to do.
 
 1. Once per project, create the service account `atlas-metrics-readonly` and save it as
    the CLI profile `metrics` ([setup](#how-do-i-set-up-the-identity-the-skills-run-as)).
@@ -60,6 +62,22 @@ per project. A Project Owner can do it; no organization role is needed.
 
 The secret expires on the date you chose: when `doctor` later fails authentication,
 rotate it and repeat step 4.
+
+**Optional second account, for logs and failed logins.** Server logs and access history
+need the role **Project Cluster Log Viewer**, which the read-only account doesn't have.
+Create a second service account, `atlas-metrics-logs`, with that role only, save it as
+its own CLI profile (step 4 with another name), and set `"data_access_profile": "<name>"`
+in the config's `defaults` (or pass `--data-profile`). Only `logs`, `access` and
+`search --list-indexes` use it, and it runs nothing else. Add **Project Data Access Read
+Only** to it only if you want Search index names: that role could read documents, though
+the skills never do.
+
+**If a 401 makes no sense, check which account actually ran.** Exported
+`MONGODB_ATLAS_CLIENT_ID` / `_SECRET` outrank every CLI profile. The engine removes them
+when a profile is named, and `doctor` warns when they are set and none is. After changing
+a profile's credentials, also delete the profile's cached token, or the CLI keeps using
+the old account: `security delete-generic-password -s atlascli_<profile> -a access_token`
+on macOS.
 
 ## How do I run my first check?
 
@@ -89,6 +107,10 @@ health check.
 | "Is my Search index lagging?" "Search errors?" | `atlas-metrics-search` | `search` |
 | "Why are queries slow?" "Which index should I add or drop?" | `atlas-metrics-advisor` | `advisor` |
 | "What happened at 14:00?" "Post-mortem for last night" | `atlas-metrics-incident` | `incident` |
+| "Is the balancer running?" "Which shard is hot?" | `atlas-metrics-shards` | `shards` |
+| "When is maintenance?" "What are our alert thresholds?" | `atlas-metrics-config` | `config` |
+| "Are backups running?" "When was the last snapshot?" | `atlas-metrics-backup` | `backup` |
+| "Errors in the log at 14:00?" "Who failed to log in?" | `atlas-metrics-logs` | `logs`, `access` (second account) |
 | "Change the CPU threshold" "Which metrics can I track?" "It's not working" | `atlas-metrics-profiles` | `profiles`, `doctor` |
 
 A typical drill-down: `snapshot` → `history --compare 7d` (when did it start?) →
@@ -295,11 +317,10 @@ until then.
 
 | Not included | Why |
 |---|---|
-| Anything that writes: pinning, creating or dropping indexes, acknowledging alerts, changing the slow-query threshold | Read-only by design. Reports tell you the change to make. |
-| Per-shard aggregate measurements | CLI 1.60.1 doesn't expose them. Use `--shard` with per-process metrics. |
-| Downloading raw server logs | Not metrics, and large. Use `atlas logs download`. |
+| Anything that writes: pinning, creating or dropping indexes, acknowledging alerts, changing the slow-query threshold, alert configurations or the maintenance window, starting backups or simulations | Read-only by design. Reports tell you the change to make. |
+| Restore jobs, exports and the backup compliance policy | The read-only roles can't read them (Atlas answers 401). Check them in the Atlas UI. |
+| Identity, network, encryption and billing settings | Not cluster health, and some hold secrets. |
 | Per-collection size | Atlas has none. Database level is the finest. |
-| Alert configuration | A write. Use the Atlas UI or the `atlas-cli` specialist. |
 
 ## How was this verified?
 
@@ -315,20 +336,30 @@ per-index Search metrics, a crossed threshold). The 0.9.0 fixes were checked liv
 `tests/live/atlas_metrics_live.sh --cluster <name>` (`--end <time>` for a paused
 cluster); it masks hostnames and IDs.
 
+The 1.0.0 additions were run live on 2026-12-07 against the running M20, as the
+read-only account: `config`, `backup`, `collections --host`, rejected query shapes,
+managed slow ms, the incident's cluster context, `doctor`'s new checks, and `shards`
+refusing a replica set. Their response formats come from those calls, or, where a
+cluster had nothing to show, from the Admin API specification.
+
 Not verified live yet:
 
 - **Suggested indexes and schema advice with content.** The Performance Advisor had
   nothing to suggest; the calls and formats are verified.
 - **Search query counts above zero.** Verified at zero only.
-- **Sharded clusters** (mongos and config servers).
+- **Sharded clusters** (mongos, config servers, and the `shards` command).
 - **10-second granularity.** Neither cluster has premium monitoring.
+- **The second account's commands:** `logs`, `access` and `search --list-indexes`.
+  Offline tests only, against the specification's formats.
+- **Rejected query shapes, overload simulations and online archives with content.**
+  The cluster had none.
 
 ## Reference
 
 ### Commands and their flags
 
-Every command takes `--cluster`, `--project-id`, `--atlas-profile`, `--format`,
-`--config` and `--log-level`. `<cmd> --help` lists everything.
+Every command takes `--cluster`, `--project-id`, `--atlas-profile`, `--data-profile`,
+`--format`, `--config` and `--log-level`. `<cmd> --help` lists everything.
 
 | Command | Window | Nodes | Profile flags | Own flags |
 |---|---|---|---|---|
@@ -336,11 +367,16 @@ Every command takes `--cluster`, `--project-id`, `--atlas-profile`, `--format`,
 | `snapshot` | yes (15m) | yes | yes | — |
 | `history` | yes (6h) | yes | yes | `--compare DURATION` |
 | `storage` | yes (15m) | yes | `--threshold` | `--part disks\|databases`, `--disk-profile`, `--database-profile`, `--database`, `--top` |
-| `collections` | yes (6h) | — | yes | `--namespace`, `--view primary\|secondary\|individual_process`, `--top` |
+| `collections` | yes (6h) | — | yes | `--namespace`, `--view primary\|secondary\|individual_process`, `--host`, `--top` |
 | `query-shapes` | yes (6h) | — | — | `--namespace`, `--command`, `--sort`, `--top`, `--shape HASH`, `--include-system` |
-| `search` | yes (6h) | yes (primary) | yes | `--namespace`, `--index` |
+| `search` | yes (6h) | yes (primary) | yes | `--namespace`, `--index`, `--list-indexes` (second account) |
 | `advisor` | yes (6h) | yes (primary) | — | `--part suggested-indexes\|drop-indexes\|schema\|slow-queries`, `--namespace`, `--top`, `--lines` |
 | `incident` | `--start` required | yes | yes | `--pad-minutes` |
+| `shards` | yes (6h; own granularity) | — | — | `--measurement M` (repeatable), `--node-type ALL\|PRIMARIES\|SECONDARIES` |
+| `config` | — | — | — | — |
+| `backup` | — | — | — | — |
+| `logs` | yes (1h) | `--host` (one node) | — | `--log mongodb\|mongos\|mongodb-audit-log\|mongos-audit-log`, `--output-dir` (second account) |
+| `access` | yes (1d) | — | — | `--lines` (second account) |
 | `profiles` | — | — | — | `list \| show NAME \| measurements --source S \| validate \| init` |
 | `doctor` | — | — | — | — |
 

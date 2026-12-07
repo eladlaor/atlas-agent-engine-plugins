@@ -23,6 +23,10 @@ $AM profiles validate                               # check the config before re
 $AM doctor --cluster <name>                         # CLI version, auth, commands, cluster
 ```
 
+- `doctor` warns when `MONGODB_ATLAS_CLIENT_ID`/`_SECRET` are exported and no profile is
+  named: they then decide the identity silently. With a profile named they are ignored.
+  It also checks the optional data-access profile's login (`atlas-metrics-logs`).
+
 ## Editing the config
 
 The config lives at `~/.config/atlas-metrics/config.json`. `ATLAS_METRICS_CONFIG` or
