@@ -27,8 +27,8 @@ This plan adds about 45 monitoring-relevant reads in five phases, with phases 1 
 
 Phase 4 needs one more Atlas role and so a user decision. Phase 5 is optional.
 
-Before any of it can be verified live, the read-only `metrics` identity has to work again
-(see [Blockers](#blockers-and-open-decisions)).
+The read-only `metrics` identity works again (restored 2026-12-07), so each phase can be
+verified live.
 
 ## Where coverage stands
 
@@ -190,13 +190,16 @@ Check each operation's role requirement on its API page before deciding.
 
 ## Blockers and open decisions
 
-- **The `metrics` identity is locked out.** On 2026-12-07 every call, including
-  `doctor`'s cluster check and the already-shipped `listGroupEvents`, returned
-  `401 USER_CANNOT_ACCESS_ORG`, while `auth whoami` still succeeded.
-  - Likely causes: the service account was removed from the project, or an organization
-    API access list now excludes this IP.
-  - A Project Owner has to check this in the Atlas UI. Until then, nothing in this plan can
-    be verified live.
+- **Resolved 2026-12-07: the `metrics` identity was locked out.** Every call returned
+  `401 USER_CANNOT_ACCESS_ORG` because the project had moved to another organization and
+  the CLI was still using the old organization's account. Three things kept it hidden:
+  - credentials exported in the shell, which outrank `-P <profile>`;
+  - a cached access token in the CLI profile, which outlived the credential change;
+  - a missing engine config, so the engine named no profile and didn't strip those
+    variables.
+
+  With the new account configured, `doctor` passes again. Worth adding: a `doctor` check
+  that warns when `MONGODB_ATLAS_CLIENT_ID` is set and differs from the profile's account.
 - **Phase 4:** whether to support a second profile with stronger access (above).
 - **Sharded output:** a separate `shards` skill, or shard sections inside the existing skills.
 - **Live coverage of phase 1** needs a sharded cluster (M30 or larger), which costs money.
