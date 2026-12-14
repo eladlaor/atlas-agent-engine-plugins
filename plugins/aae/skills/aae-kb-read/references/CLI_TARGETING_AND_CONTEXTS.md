@@ -75,7 +75,10 @@ before concluding anything.
 Commands such as `deploy list`, `workspace sessions list` and `secret list` resolve the
 workspace from the current directory. Without an agent directory, pass **all four**:
 `--workspace-id`, `--project-id`, `--org-id` and `--base-url`. Fewer gives
-`incomplete explicit target`, and none of them may be combined with `--context`.
+`incomplete explicit target` (the full message on 0.1.128 is "incomplete explicit target: pass
+--workspace-id, --project-id, --org-id, --base-url together"; `invoke` is no exception, so a
+script that passes only the workspace and project IDs fails), and none of them may be
+combined with `--context`.
 
 This is the only way to operate from a **git worktree**, which has no `.agentengine` pins.
 

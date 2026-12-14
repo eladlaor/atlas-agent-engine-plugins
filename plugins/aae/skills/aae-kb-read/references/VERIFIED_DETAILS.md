@@ -11,6 +11,8 @@ description: Doc- and spec-verified Atlas Agent Engine facts that the guides omi
 - [How heavy a job can one tool call run?](#how-heavy-a-job-can-one-tool-call-run)
 - [Where does the runtime run, and can I choose a region?](#where-does-the-runtime-run-and-can-i-choose-a-region)
 - [OTLP trace export exists in the API](#otlp-trace-export-exists-in-the-api)
+- [The CLI exposes no agent ID](#the-cli-exposes-no-agent-id)
+- [Arize AX EU region: REST host and SDK region](#arize-ax-eu-region-rest-host-and-sdk-region)
 - [Policy Engine: seven policy types](#policy-engine-seven-policy-types)
 - [Where are policies and guardrails authored?](#where-are-policies-and-guardrails-authored)
 - [The `a2a:` block is not the A2A wire protocol](#the-a2a-block-is-not-the-a2a-wire-protocol)
@@ -170,6 +172,24 @@ redaction is not yet available"). Still no CLI command (0.1.126, 2026-11-24).
   get the data owner's sign-off first. Delivery is asynchronous and **best-effort**: confirm
   spans actually arrive before relying on them. AAE runs no evaluations itself; export is how
   evals are bolted on. Only new runs are exported, not history.
+
+## The CLI exposes no agent ID
+
+Verified 2026-12-13 on CLI 0.1.128. `workspace get <ws-id> --json` returns `workspace_id`
+(`ws-…`), an internal `id`, `org_id`, `project_id`, `features`, `agent_card` and `gitops`;
+`status --json` returns `workspace_id` and the deployment. Neither returns a separate agent
+ID, and no CLI command lists one. Exported spans identify the agent only by
+`attributes.workspace.id`. Where a tool asks for an agent ID (an evaluation map, an A2A target
+check), use the workspace ID.
+
+## Arize AX EU region: REST host and SDK region
+
+Verified 2026-12-13. For a space created in the EU region the REST host is
+`https://api.eu-west-1a.arize.com`: `GET /v2/spaces` lists the spaces and
+`GET /v2/projects?space_id=<id>` lists their projects, with `Authorization: Bearer <api key>`.
+The Python SDK takes `Region.EU_WEST_1A`, and the OTLP endpoint for the export preset is
+`https://otlp.eu-west-1a.arize.com/v1/traces`. These calls are the quickest way to find the
+space ID and project name that the trace-export setup needs.
 
 ## Policy Engine: seven policy types
 

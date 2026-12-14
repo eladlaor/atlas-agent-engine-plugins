@@ -12,6 +12,10 @@ is why their headers carry a separate "Plugin version:" line.
 
 ## [Unreleased]
 
+### Added
+
+- Knowledge-base entries from wiring an evaluation runner to Arize: an exported trace's root span carries no `session.id` (a session filter returns an incomplete trace), the Arize span export returns every span twice, the CLI exposes no agent ID, and the Arize EU REST host; the `incomplete explicit target` entry now quotes the full error and notes it applies to `invoke`.
+
 ## [1.0.0] - 2026-12-07
 
 ### Added

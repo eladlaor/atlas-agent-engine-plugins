@@ -6,6 +6,8 @@ description: Dated log of observed drift between the Atlas Agent Engine docs and
 # AAE drift log
 
 - [Summary](#summary)
+- [2026-12-13 — an exported trace's root span has no `session.id`, so a session filter returns an incomplete trace](#2026-12-13--an-exported-traces-root-span-has-no-sessionid-so-a-session-filter-returns-an-incomplete-trace)
+- [2026-12-13 — Arize span export returns every span twice](#2026-12-13--arize-span-export-returns-every-span-twice)
 - [2026-11-24 — service-account roles now use Atlas names; `AGENT_DEVELOPER` is gone](#2026-11-24--service-account-roles-now-use-atlas-names-agent_developer-is-gone)
 - [2026-11-24 — the docs no longer say service-account invokes share one memory identity](#2026-11-24--the-docs-no-longer-say-service-account-invokes-share-one-memory-identity)
 - [2026-11-24 — CLI commands moved: `deploy --build`, `agent create-tool`, `agent validate`](#2026-11-24--cli-commands-moved-deploy---build-agent-create-tool-agent-validate)
@@ -65,6 +67,36 @@ observations are from `agentengine` **0.1.118** unless stated. Rules that fall o
   one list. External allowlists need the non-Atlas pair and should carry all four.
 - **A `validate` pass proves almost nothing.** It enforces an egress policy and little else —
   not `entrypoint`, not `sandboxes`, not unknown keys.
+
+## 2026-12-13 — an exported trace's root span has no `session.id`, so a session filter returns an incomplete trace
+
+**Docs say:** the Arize export page says traces are exported with the session; it does not
+describe which spans carry `session.id`.
+
+**Observed (CLI 0.1.128, SDK 0.11.13, 2026-12-13):** export works, but only some spans carry
+the session. The root span `oe.invoke` (kind `AGENT`) has **no** `session.id`. The
+workspace's own spans carry it as `<session_id>:<workspace_id>`. HTTP and tool spans carry the
+plain `<session_id>`. Infrastructure spans (`fastapi.*`, `POST /execute`, the `tool.execute`
+wrappers) carry none, and often no OpenInference span kind. Filtering Arize with
+`attributes.session.id = '<session_id>'` therefore returns spans whose parent is missing and
+never returns the root. A reader that waits for a parentless root times out with "trace never
+arrived" although every span did arrive.
+
+**Resolution:** use the session filter only to find trace IDs, then read each whole trace with
+`context.trace_id = '<trace_id>'`. Keep the spans that have an OpenInference kind, drop the
+`:<workspace_id>` suffix before comparing session IDs, and treat a span as the root only when
+its parent is absent from the *whole* trace, not just from the kept spans.
+
+## 2026-12-13 — Arize span export returns every span twice
+
+**Docs say:** nothing about the export's row shape.
+
+**Observed (Arize SDK `spans.export_to_df`, 2026-12-13):** each span comes back twice (125 rows
+for 63 distinct `context.span_id` values in one trace).
+
+**Resolution:** deduplicate by `context.span_id` before counting spans or testing whether a
+trace has stopped growing. A reader that compares row counts between polls is otherwise
+comparing inflated numbers.
 
 ## 2026-11-24 — service-account roles now use Atlas names; `AGENT_DEVELOPER` is gone
 
