@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Agent Engine — What Runs Where</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2b313c;
+    --ink:#e7ebf0; --mute:#9aa4b2; --dim:#6b7585;
+    --plat:#4f9cf9;      /* platform-provisioned */
+    --plat-bg:#15243a;
+    --you:#f0b429;       /* you provide */
+    --you-bg:#2e2410;
+    --ok:#3ecf8e; --warn:#f2784b;
+  }
+  @media (prefers-color-scheme: light){
+    :root{
+      --bg:#f7f8fa; --panel:#ffffff; --panel2:#f0f2f6; --line:#dde1e8;
+      --ink:#161a20; --mute:#5b6572; --dim:#8a94a2;
+      --plat:#1f6feb; --plat-bg:#e7f0ff;
+      --you:#a86b00; --you-bg:#fdf3dc;
+      --ok:#157f52; --warn:#c2410c;
+    }
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:40px 24px 80px; background:var(--bg); color:var(--ink);
+    font:15px/1.65 ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  .wrap{max-width:1080px;margin:0 auto}
+  h1{font-size:28px;margin:0 0 6px;letter-spacing:-.02em}
+  h2{font-size:19px;margin:48px 0 14px;letter-spacing:-.01em;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:15px;margin:26px 0 8px;color:var(--mute);text-transform:uppercase;letter-spacing:.07em;font-weight:600}
+  p{margin:10px 0}
+  .sub{color:var(--mute);margin:0 0 4px}
+  .stamp{color:var(--dim);font-size:13px;margin:0 0 28px}
+  code,kbd{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em}
+  code{background:var(--panel2);padding:1px 5px;border-radius:4px;border:1px solid var(--line)}
+  pre{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:12.5px;line-height:1.55;margin:12px 0}
+  pre code{background:none;border:none;padding:0}
+
+  .legend{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0 8px}
+  .chip{display:inline-flex;align-items:center;gap:7px;font-size:13px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:var(--panel)}
+  .dot{width:9px;height:9px;border-radius:50%}
+  .dot.p{background:var(--plat)} .dot.y{background:var(--you)}
+
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px}
+  th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--mute);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+  tbody tr:hover{background:var(--panel)}
+  td.nw{white-space:nowrap}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:14px 0}
+  .card.plat{border-left:3px solid var(--plat)}
+  .card.you{border-left:3px solid var(--you)}
+  .note{border-left:3px solid var(--warn);background:var(--panel);padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0;font-size:14px}
+  .note b{color:var(--warn)}
+  .good{border-left-color:var(--ok)} .good b{color:var(--ok)}
+
+  .steps{counter-reset:s;list-style:none;padding:0;margin:14px 0}
+  .steps li{counter-increment:s;position:relative;padding:10px 0 10px 42px;border-bottom:1px solid var(--line);font-size:14px}
+  .steps li:last-child{border-bottom:none}
+  .steps li::before{
+    content:counter(s);position:absolute;left:0;top:10px;width:26px;height:26px;border-radius:50%;
+    background:var(--plat-bg);color:var(--plat);border:1px solid var(--plat);
+    display:grid;place-items:center;font-size:12px;font-weight:700;
+  }
+  .ev{display:block;color:var(--dim);font-size:12px;font-family:ui-monospace,Menlo,monospace;margin-top:4px}
+
+  svg{width:100%;height:auto;display:block;margin:10px 0 4px}
+  .svgwrap{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+
+  .tag{display:inline-block;font-size:11px;padding:2px 7px;border-radius:4px;border:1px solid var(--line);color:var(--mute);background:var(--panel2);white-space:nowrap}
+  .tag.v{color:var(--ok);border-color:var(--ok)}
+  .tag.u{color:var(--warn);border-color:var(--warn)}
+
+  ul.tight{margin:8px 0;padding-left:20px} ul.tight li{margin:4px 0}
+  a{color:var(--plat)}
+  footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);color:var(--dim);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Atlas Agent Engine — what runs where</h1>
+<p class="sub">The processes the platform stands up for you, the ones you write, and the HTTP calls between them.</p>
+<p class="stamp">Built from a live test deployment · CLI 0.1.118 · SDK 0.11.7 · 2026-10-05.
+Facts marked <span class="tag v">verified</span> were observed directly; <span class="tag u">unverified</span> means docs-only or untested.</p>
+
+<div class="legend">
+  <span class="chip"><span class="dot p"></span> Platform provisions this — you never create it</span>
+  <span class="chip"><span class="dot y"></span> You provide this</span>
+</div>
+
+<!-- ───────────────────────── DIAGRAM ───────────────────────── -->
+<h2>The picture</h2>
+
+<div class="svgwrap">
+<svg viewBox="0 0 980 560" role="img" aria-label="Architecture diagram of Atlas Agent Engine runtime">
+  <defs>
+    <marker id="ar" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 z" fill="#4f9cf9"/>
+    </marker>
+    <marker id="ary" markerWidth="9" markerHeight="9" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 z" fill="#f0b429"/>
+    </marker>
+    <style>
+      .b{fill:#171a21;stroke:#2b313c;stroke-width:1.5;rx:9}
+      .bp{fill:#15243a;stroke:#4f9cf9;stroke-width:1.5;rx:9}
+      .by{fill:#2e2410;stroke:#f0b429;stroke-width:1.5;rx:9}
+      .t{fill:#e7ebf0;font:600 13px ui-sans-serif,sans-serif}
+      .s{fill:#9aa4b2;font:11px ui-monospace,Menlo,monospace}
+      .l{stroke:#4f9cf9;stroke-width:1.6;fill:none;marker-end:url(#ar)}
+      .ly{stroke:#f0b429;stroke-width:1.6;fill:none;marker-end:url(#ary);stroke-dasharray:5 4}
+      .ll{fill:#6b7585;font:10.5px ui-monospace,Menlo,monospace}
+      .grp{fill:none;stroke:#2b313c;stroke-width:1;stroke-dasharray:4 4;rx:12}
+      .gt{fill:#6b7585;font:600 10.5px ui-sans-serif,sans-serif;letter-spacing:.08em}
+    </style>
+  </defs>
+
+  <!-- client -->
+  <rect class="b" x="20" y="30" width="170" height="62"/>
+  <text class="t" x="36" y="56">Your caller</text>
+  <text class="s" x="36" y="76">CLI · curl · your app</text>
+
+  <!-- public api -->
+  <rect class="bp" x="250" y="30" width="230" height="62"/>
+  <text class="t" x="266" y="56">Platform API (public)</text>
+  <text class="s" x="266" y="76">/invoke · /invokeStream</text>
+
+  <!-- project group -->
+  <rect class="grp" x="236" y="112" width="720" height="118"/>
+  <text class="gt" x="252" y="132">PROJECT SCOPE — SHARED BY ALL YOUR WORKSPACES</text>
+
+  <rect class="bp" x="250" y="144" width="230" height="68"/>
+  <text class="t" x="266" y="170">Orchestration Engine</text>
+  <text class="s" x="266" y="190">2 replicas · 0.5 vCPU / 512 MB</text>
+  <text class="s" x="266" y="205">policy · guardrails · traces</text>
+
+  <rect class="by" x="700" y="144" width="240" height="68"/>
+  <text class="t" x="716" y="170">Atlas cluster</text>
+  <text class="s" x="716" y="190">MONGODB_URI — required</text>
+  <text class="s" x="716" y="205">every deploy, even memory:false</text>
+
+  <!-- workspace group -->
+  <rect class="grp" x="236" y="252" width="490" height="188"/>
+  <text class="gt" x="252" y="272">WORKSPACE SCOPE — ONE PAIR PER DEPLOYED AGENT</text>
+
+  <rect class="bp" x="250" y="286" width="212" height="86"/>
+  <text class="t" x="266" y="312">Agent Sandbox (AER)</text>
+  <text class="s" x="266" y="332">4 replicas · 0.5 vCPU / 2 GB</text>
+  <text class="s" x="266" y="348">entrypoint · agent loop</text>
+  <text class="s" x="266" y="363">local tool bodies</text>
+
+  <rect class="bp" x="500" y="286" width="212" height="86"/>
+  <text class="t" x="516" y="312">Tool Sandbox (pod)</text>
+  <text class="s" x="516" y="332">4 replicas · uvicorn :32768</text>
+  <text class="s" x="516" y="348">remote tool bodies only</text>
+  <text class="s" x="516" y="363">own secrets + egress</text>
+
+  <rect class="bp" x="250" y="392" width="462" height="34"/>
+  <text class="t" x="266" y="414">Secrets component</text>
+  <text class="s" x="470" y="414">injects per sandbox, per agent.yaml</text>
+
+  <!-- your code -->
+  <rect class="by" x="20" y="286" width="178" height="140"/>
+  <text class="t" x="36" y="312">Your code</text>
+  <text class="s" x="36" y="334">agent.yaml</text>
+  <text class="s" x="36" y="350">src/…/main.py</text>
+  <text class="s" x="36" y="366">tools.py · llm.py</text>
+  <text class="s" x="36" y="382">pyproject.toml</text>
+  <text class="s" x="36" y="404">imported by BOTH</text>
+  <text class="s" x="36" y="419">sandboxes</text>
+
+  <!-- llm provider -->
+  <rect class="by" x="760" y="286" width="196" height="86"/>
+  <text class="t" x="776" y="312">LLM provider</text>
+  <text class="s" x="776" y="332">your gateway + key</text>
+  <text class="s" x="776" y="348">reached via egress</text>
+  <text class="s" x="776" y="363">allowlist</text>
+
+  <!-- arrows -->
+  <path class="l" d="M190 61 L244 61"/>
+  <path class="l" d="M365 92 L365 140"/>
+  <text class="ll" x="374" y="120">HTTPS</text>
+
+  <path class="l" d="M332 212 L332 282"/>
+  <text class="ll" x="340" y="252">POST /execute</text>
+
+  <path class="l" d="M398 282 L398 216"/>
+  <text class="ll" x="406" y="252">callback :8443</text>
+
+  <path class="l" d="M462 329 L496 329"/>
+  <text class="ll" x="452" y="286">mTLS</text>
+
+  <path class="ly" d="M198 340 L246 322"/>
+  <path class="ly" d="M198 368 L496 352"/>
+
+  <path class="l" d="M480 178 L696 178"/>
+  <text class="ll" x="540" y="170">OE ↔ Mongo</text>
+
+  <path class="l" d="M712 318 L756 318"/>
+  <text class="ll" x="700" y="402">LLM calls route through the OE (audited, replayable)</text>
+
+  <text class="ll" x="20" y="470">Solid blue = request path at invoke time.  Dashed amber = your module imported at boot.</text>
+  <text class="ll" x="20" y="492">Everything internal runs over mTLS inside MongoDB-managed Kubernetes (hostnames end .svc.cluster.local).</text>
+  <text class="ll" x="20" y="514">Outbound traffic leaves from fixed platform egress IPs — allowlist them on anything you call.</text>
+</svg>
+</div>
+
+<!-- ───────────────────────── PLATFORM ───────────────────────── -->
+<h2>What the platform always creates</h2>
+
+<p>You never provision any of these. They appear when you deploy, and
+<code>agentengine status</code> reports all four.</p>
+
+<table>
+  <thead><tr><th>Component</th><th>Scope</th><th>Size</th><th>What it is in charge of</th></tr></thead>
+  <tbody>
+    <tr>
+      <td class="nw"><b>Orchestration Engine</b><br><span class="tag">OE</span></td>
+      <td class="nw">Project<br><span class="s">2 replicas</span></td>
+      <td class="nw">0.5 vCPU<br>512 MB</td>
+      <td>The front door and the auditor. Receives the invocation, dispatches it to the agent sandbox, and sits in the path of every <code>app.llm()</code> call so prompts, completions, policy, guardrails and traces are recorded. Shared by every workspace in the project. Backed by a <em>TenantEnvironment</em> named <code>te-&lt;project-id&gt;</code> — same ID as the project.</td>
+    </tr>
+    <tr>
+      <td class="nw"><b>Agent Sandbox</b><br><span class="tag">AER — Agent Execution Runtime</span></td>
+      <td class="nw">Workspace<br><span class="s">4 replicas</span></td>
+      <td class="nw">0.5 vCPU<br>2 GB</td>
+      <td>Runs your <code>@app.entrypoint</code>, the agent loop itself, and <b>every local tool body</b>. Exposes <code>POST /execute</code> to the OE and calls back to it on a cluster-internal URL.</td>
+    </tr>
+    <tr>
+      <td class="nw"><b>Tool Sandbox</b><br><span class="tag">tool pod</span></td>
+      <td class="nw">Workspace<br><span class="s">4 replicas</span></td>
+      <td class="nw">—</td>
+      <td>A small HTTP server (uvicorn, port 32768) that imports your same module and waits. Runs <b>remote tool bodies only</b>. Separate secrets and separate egress allowlist — that isolation is the entire point.</td>
+    </tr>
+    <tr>
+      <td class="nw"><b>Secrets</b></td>
+      <td class="nw">Workspace</td>
+      <td class="nw">—</td>
+      <td>Injects the secrets each sandbox is entitled to, per the <code>sandboxes.&lt;agent|tool&gt;.secrets</code> lists in <code>agent.yaml</code>.</td>
+    </tr>
+    <tr>
+      <td class="nw"><b>Memory server</b></td>
+      <td class="nw">Project</td>
+      <td class="nw">—</td>
+      <td>Only when <code>features.memory: true</code>. Builds Atlas Search + Vector Search indexes <em>on your own cluster</em> and runs background extraction. Needs <code>VOYAGE_API_KEY</code>. <span class="tag u">not exercised here — the test workspace had memory:false</span></td>
+    </tr>
+    <tr>
+      <td class="nw"><b>Playground UI</b></td>
+      <td class="nw">Workspace</td>
+      <td class="nw">—</td>
+      <td>Hosted chat UI, provisioned unless <code>features.playground: false</code>.</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="card plat">
+<h3>Endpoints it hands you</h3>
+<pre><code>invoke    https://agentengine.mongodb.com/api/v1/projects/&lt;project-id&gt;/workspaces/&lt;ws-id&gt;/invoke
+stream    https://agentengine.mongodb.com/api/v1/projects/&lt;project-id&gt;/workspaces/&lt;ws-id&gt;/invokeStream
+dashboard https://agentengine.mongodb.com/project/&lt;project-id&gt;/workspaces/&lt;ws-id&gt;/deployments</code></pre>
+<p class="s" style="margin-bottom:0">Workspaces also have full REST CRUD: <code>GET</code>/<code>POST</code> <code>/api/v1/projects/{id}/workspaces</code>,
+<code>GET</code>/<code>PATCH</code>/<code>DELETE</code> on <code>.../{workspace-id}</code>. Service-account auth via <code>POST /api/v1/oauth/token</code>.</p>
+</div>
+
+<!-- ───────────────────────── YOU ───────────────────────── -->
+<h2>What is up to you</h2>
+
+<table>
+  <thead><tr><th>Yours</th><th>Where it lives</th><th>Why it matters</th></tr></thead>
+  <tbody>
+    <tr><td class="nw"><b>Agent contract</b></td><td class="nw"><code>agent.yaml</code></td>
+      <td>Entrypoint, framework, feature flags, sandbox secret lists and tool lists, egress mode. The platform reads this to decide what to build.</td></tr>
+    <tr><td class="nw"><b>Agent code</b></td><td class="nw"><code>src/&lt;pkg&gt;/</code></td>
+      <td><code>main.py</code> (the <code>App</code> + entrypoint), <code>tools.py</code>, <code>llm.py</code>, prompt. Imported by <em>both</em> sandboxes.</td></tr>
+    <tr><td class="nw"><b>Dependencies</b></td><td class="nw"><code>pyproject.toml</code></td>
+      <td>Mandatory per agent; needs <code>[project].name</code> and a <code>[build-system]</code> table.</td></tr>
+    <tr><td class="nw"><b>Atlas cluster</b></td><td class="nw"><code>MONGODB_URI</code> secret</td>
+      <td><b>Required for every deploy</b>, even with <code>features.memory: false</code>. No cluster → the OE can't start.</td></tr>
+    <tr><td class="nw"><b>LLM provider + key</b></td><td class="nw"><code>llm.py</code> + a secret</td>
+      <td>Not in <code>agent.yaml</code>. The platform supplies no model.</td></tr>
+    <tr><td class="nw"><b>Egress policy</b></td><td class="nw"><code>network</code> in <code>agent.yaml</code></td>
+      <td>Per sandbox. Yours is currently <code>allow_all</code> for both — fine for a demo, the first thing to tighten for real.</td></tr>
+    <tr><td class="nw"><b>Project memory config</b></td><td class="nw"><code>project-config.yaml</code></td>
+      <td>Voyage model, extraction LLM, snapshot thresholds. Project-scoped, unrelated to repo layout.</td></tr>
+    <tr><td class="nw"><b>Org / project / workspace</b></td><td class="nw">—</td>
+      <td>Created once via <code>agentengine init</code>, <code>workspace create</code>, the REST API, or the Atlas / Agent Engine UI. <b>The OE has no creation path at all</b> — it comes with the project.</td></tr>
+  </tbody>
+</table>
+
+<!-- ───────────────────────── FLOW ───────────────────────── -->
+<h2>One invocation, step by step</h2>
+<p>Traced from the real log output of <code>agentengine invoke</code> on 2026-10-05. <span class="tag v">verified</span></p>
+
+<ol class="steps">
+  <li><b>Caller hits the public endpoint.</b> CLI, curl, or your own app posts to <code>/invoke</code> or <code>/invokeStream</code> over HTTPS.</li>
+  <li><b>The OE takes it</b>, applies project + org policy (snapshotted at execution start), and opens an execution.</li>
+  <li><b>OE → Agent Sandbox.</b> A <code>POST /execute</code> carrying an execution id, and a callback URL pointing back at the OE.
+    <span class="ev">AER: Execute 96c3b077… (resume=False)<br>AER: OE callback URL: https://orchestration-engine-&lt;project-id&gt;.…svc.cluster.local:8443</span></li>
+  <li><b>The AER builds your agent.</b> Your <code>@app.entrypoint</code> function is called now — not at import — inside platform scopes, after the LLM registry is reset.
+    <span class="ev">Building agent · LLM client built · Configured HTTPS client with mTLS</span></li>
+  <li><b>Agent loop runs.</b> Each LLM call goes out through the OE (audited, replayable), then to your provider via the egress allowlist.</li>
+  <li><b>Tool dispatch.</b> The model <em>chooses</em> a tool; the runtime <em>calls</em> it. Local → in-process in the AER. Remote → serialized over HTTP/mTLS to the tool pod.
+    <span class="ev">[agent] TOOL: Step 3 - get_current_date success (2ms)   ← in-process, local</span></li>
+  <li><b>Response returns</b> up the same chain: AER → OE → caller. Traces and token usage land in the OE.</li>
+</ol>
+
+<div class="note good">
+<b>Two sandboxes does not mean it runs twice.</b> Two processes, one codebase, different jobs.
+No duplicated LLM cost. You <em>will</em> see several LLM calls in one turn — that is the agent
+looping (prompt → tool call → observation → prompt), identical in any framework and unrelated
+to sandboxes. The tool pod boots once at deploy and then idles until a remote tool is called.
+</div>
+
+<!-- ───────────────────────── LOCALITY ───────────────────────── -->
+<h2>Local vs remote tools</h2>
+<p>The term is <b>tool locality</b> — not "scope", and not "AER" (the AER is a place, not a property a tool carries).
+It is per-tool, binary, and decides which process runs the body. The schema the model sees is identical either way.</p>
+
+<table>
+  <thead><tr><th></th><th>Local <span class="s">(default)</span></th><th>Remote</span></th></tr></thead>
+  <tbody>
+    <tr><td class="nw">Declared</td><td><code>@app.tool()</code></td><td><code>@app.tool(is_local=False)</code></td></tr>
+    <tr><td class="nw">Runs in</td><td>Agent sandbox, in-process</td><td>Tool pod, across HTTP</td></tr>
+    <tr><td class="nw">Latency</td><td>0–2 ms observed</td><td>Network round trip</td></tr>
+    <tr><td class="nw">Gets framework context</td><td>Yes — <code>tool_context</code>, memory, HITL, session state</td><td><b>No.</b> Only serializable data crosses the boundary</td></tr>
+    <tr><td class="nw">Secrets / egress</td><td>The agent sandbox's</td><td>Its own, separately scoped</td></tr>
+    <tr><td class="nw">Use it for</td><td>Anything touching <code>app.memory</code>, <code>interrupt()</code>, confirmations, artifacts</td><td>Powerful credentials you want isolated; third-party SaaS; untrusted input; flaky calls</td></tr>
+  </tbody>
+</table>
+
+<p><b>The destination does not decide it.</b> "It calls monday.com" or "it calls our DB" are both
+just outbound network calls. Remote vs local is about blast radius and context needs — isolate the
+credential, or keep the framework context. You cannot have both for one tool.</p>
+
+<div class="note">
+<b>Open contradiction — do not build on this yet.</b> The docs say a tool becomes remote by listing it in
+<code>sandboxes.tool.tools</code>. On this live deployment that did not hold: all three tools are listed
+there, and all three executed in the <em>agent</em> sandbox (<code>[agent] … success (2ms)</code>, no
+<code>[tool]</code> entries at invoke time). The decorator's <code>is_local=True</code> default won.
+It is possible both are required — YAML listing <em>and</em> <code>is_local=False</code> — which would make
+the docs incomplete rather than wrong. Settle it by flipping one tool to <code>is_local=False</code>,
+redeploying, and re-reading <code>agentengine logs --source tool</code>.
+</div>
+
+<!-- ───────────────────────── OPS ───────────────────────── -->
+<h2>Operational facts worth knowing</h2>
+<ul class="tight">
+  <li><b>It is Kubernetes underneath.</b> Internal hostnames end in <code>.svc.cluster.local</code>; failures surface as <code>CrashLoopBackOff</code>. You do not get kubectl.</li>
+  <li><b>The OE self-heals.</b> If the Atlas cluster pauses, the OE crash-loops, then recovers on its own once Mongo is reachable. Check <code>agentengine status</code> before reaching for a redeploy — deploying into the cluster-resume window just creates a permanently <code>failed</code> record.</li>
+  <li><b>Sandbox ceiling is project-wide</b> — 512 across every workspace, because a session reserves a pair for its lifetime. Reuse session IDs.</li>
+  <li><b>Fixed egress IPs.</b> Outbound traffic leaves from a small fixed set; allowlist them on any service your agent calls. <span class="tag u">the documented pair is stale for this project — trust what <code>atlas setup</code> allowlisted</span></li>
+  <li><b>Only <code>deploy list</code> and <code>deploy get &lt;id&gt;</code> are read-only.</b> Any other <code>agentengine deploy …</code> form — including a typo'd subcommand — starts a real deployment.</li>
+  <li><b>Log quirks observed:</b> <code>--since 5m</code> returned nothing while <code>--since 6h</code> returned those same entries (indexing lag), and <code>--session-id</code> filtering returned zero rows despite the session id appearing in the log body.</li>
+</ul>
+
+<footer>
+Built 2026-10-05 from a live test workspace (4/4 healthy),
+CLI 0.1.118, SDK 0.11.7. Atlas Agent Engine is in Public Preview — no SLA, breaking changes expected.
+Re-verify anything version-dependent before relying on it.
+</footer>
+
+</div>
+</body>
+</html>
