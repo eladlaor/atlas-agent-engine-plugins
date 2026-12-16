@@ -13,6 +13,7 @@ description: How Atlas Agent Engine projects and orgs relate to Atlas ones, the 
 - [Must the database be Atlas, or just MongoDB?](#must-the-database-be-atlas-or-just-mongodb)
 - [Which "service account" is meant?](#which-service-account-is-meant)
 - [Which role should a service account get?](#which-role-should-a-service-account-get)
+- [How do I add an IP to an existing service account's access list?](#how-do-i-add-an-ip-to-an-existing-service-accounts-access-list)
 
 ## Summary
 
@@ -145,3 +146,33 @@ offered by CLI 0.1.118, is gone. Detail in
   works. See [VERIFIED_DETAILS.md](VERIFIED_DETAILS.md#where-does-the-voyage-key-for-memory-come-from).)
 - Tokens from `POST /api/v1/oauth/token` last 1 hour and do not refresh; the client re-mints
   them. Calling the token endpoint too often returns 429.
+
+## How do I add an IP to an existing service account's access list?
+
+With a REST call; the CLI cannot. As of CLI 0.1.128, `service-account` has only `create`
+(which takes `--ip-access-list`), `list`, `get`, `rotate` and `delete`. Verified live
+2026-12-06 against the public OpenAPI spec (`/docs/api/doc/agentengine.json`, schema
+`serviceAccountIPAccessListRequest`) and `/api-keys-service-accounts.md`, "Restrict IP
+Addresses".
+
+```
+PUT /api/v1/projects/{project_id}/service-accounts/{client_id}/ip-access-list
+PUT /api/v1/organizations/{org_id}/service-accounts/{client_id}/ip-access-list
+{"ip_access_list": ["<every existing entry>", "<new IP or CIDR>"]}
+```
+
+- **It replaces the whole list.** Read the current one first
+  (`agentengine service-account get <client-id> --project-id <id> --json`, field
+  `ip_access_list`), append, and send the full array. Sending only the new IP silently drops
+  the others; an explicit `[]` removes every restriction; omitting the field is a 400. At most
+  100 entries.
+- **Auth is a signed-in user's token, not a service account's.** A service account cannot
+  manage service accounts. The project-scoped call needs `PROJECT_OWNER`, the org-scoped one
+  `ORG_ADMIN`. The CLI's stored login works as the bearer token, but the copy on disk may be
+  expired (401 `INVALID_TOKEN`): run any `agentengine` command first, which refreshes it.
+- **The client ID and secret do not change**, so running clients keep working. Do not
+  `rotate` or recreate the account just to change its IPs.
+- The list restricts where the account's **access token** may be used from; the token
+  endpoint itself is not restricted.
+- The common case: an app moves to a cloud host. Its outbound address (for example a NAT
+  gateway's fixed IP) must be added, or every invoke from the host is refused.

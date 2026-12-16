@@ -121,6 +121,13 @@ Both names exist, and they are different things.
   exposing a LangChain library, not a platform primitive ADK forgot. ADK's own delegation
   (`sub_agents` + `transfer_to_agent`) works; the filesystem-as-memory layer is what you would
   hand-roll on ADK.
+- **`skills=["skills/<name>"]` is AAE's only built-in progressive disclosure** (staged context
+  loading). Each directory holds a `SKILL.md` with `name` and `description` frontmatter; the
+  platform reads the frontmatter at startup, and the sandbox exposes `skills/` read-only so the
+  full skill loads on demand. Needs `features.deep_agent: true` and the `deepagents` dependency.
+  There is no tool search or on-demand tool loading: remote MCP tools register up front, and
+  `allowed_tools` only trims the list. No doc page uses the term "progressive disclosure".
+  Verified 2026-11-28 against `/build/build-deep-agent.md`.
 
 ## Where do model calls actually run?
 

@@ -14,6 +14,8 @@ is why their headers carry a separate "Plugin version:" line.
 
 ### Added
 
+- Knowledge-base entry on adding an IP to an existing service account's access list: the CLI has no command for it, the REST `PUT .../ip-access-list` replaces the whole list, and the client secret is unchanged.
+- Troubleshooting entry for a paused workspace: `deploy` is refused, the CLI cannot resume it, and the UI's Resume sets the workspace status to `active` and redeploys the last successful build, blocking new deploys until it finishes.
 - Knowledge-base entries from wiring an evaluation runner to Arize: an exported trace's root span carries no `session.id` (a session filter returns an incomplete trace), the Arize span export returns every span twice, the CLI exposes no agent ID, and the Arize EU REST host; the `incomplete explicit target` entry now quotes the full error and notes it applies to `invoke`.
 
 ## [1.0.0] - 2026-12-07

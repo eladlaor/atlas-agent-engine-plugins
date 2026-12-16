@@ -12,6 +12,7 @@ description: Symptom-first Q&A for Atlas Agent Engine failures - misleading erro
 - [Why does an invoke with a bad LLM key hang instead of failing?](#why-does-an-invoke-with-a-bad-llm-key-hang-instead-of-failing)
 - [Why does `secret set --sync` time out when the new value already works?](#why-does-secret-set---sync-time-out-when-the-new-value-already-works)
 - [Why does invoke return 503 while `status` says healthy?](#why-does-invoke-return-503-while-status-says-healthy)
+- [Why does `deploy` say "app is paused; resume it before deploying"?](#why-does-deploy-say-app-is-paused-resume-it-before-deploying)
 - [Why does invoke return 503 "All agent instances are currently busy"?](#why-does-invoke-return-503-all-agent-instances-are-currently-busy)
 - [Why did my deploy fail with `OENotReady`?](#why-did-my-deploy-fail-with-oenotready)
 - [What does a deploy success rate below 100% tell me?](#what-does-a-deploy-success-rate-below-100-tell-me)
@@ -100,6 +101,29 @@ paused cluster shows `egress sync: ok (no clusters)` with a hint that paused clu
 omitted. There are no runtime logs in this state. `workspace sessions list` failing with
 "Failed to query execution data from Orchestration Engine" is the same cause. Resume the
 cluster and follow [the recovery runbook](RUNBOOKS.md#recover-after-the-atlas-cluster-pauses).
+
+## Why does `deploy` say "app is paused; resume it before deploying"?
+
+The workspace itself is paused, which is separate from a paused Atlas cluster. Observed
+2026-12-06 on CLI 0.1.128: `agentengine status` showed `app_status: paused` alongside
+`state: ready` and a `succeeded` latest deployment, the workspace served nothing, and
+`agentengine deploy` (with or without `--build-id`) failed with
+`trigger deploy: app is paused; resume it before deploying`. The docs don't describe
+pausing or resuming a workspace.
+
+- The CLI can't resume it: there is no pause or resume command, and `workspace update` has
+  no status flag.
+- Resume it in the UI: open the workspace, then **⋯ Workspace actions → Resume workspace**.
+  The dialog says this redeploys the last successful build. The UI sends
+  `PATCH /api/v1/projects/<project_id>/workspaces/<workspace_id>` with
+  `{"status":"active"}`. The status turns `active` at once, and the platform then starts a
+  new deployment of the last successful build (a new release number), which runs for
+  several minutes.
+- Until that deployment finishes, `deploy` is refused with
+  `app already has an active deployment <deployment_id> — cancel it before deploying again`.
+  Watch it with `agentengine deploy list --workspace <name>`.
+- For many workspaces, resume every one first, building in parallel is fine, and deploy each
+  new build only after its resume deployment has finished.
 
 ## Why does invoke return 503 "All agent instances are currently busy"?
 
